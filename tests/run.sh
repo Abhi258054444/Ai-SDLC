@@ -419,6 +419,168 @@ check_init_help() {
     && ! grep -q 'PLUGIN_DIR' <<<"$out" && pass || { fail; echo "$out" | tail -3; }
 }
 
+# ---- install ----
+INSTALL="$REPO/scripts/install.sh"
+
+# mkinstallstubs <name> [claude-list-json] [agy-list-json] [opencode-list-text]: temp dir with a fake HOME
+# (<dir>/home) and fake claude/agy/opencode CLIs in <dir>/bin. Each stub appends "<cli> <args>" to
+# <dir>/calls.log and answers the read-only list commands with the given state (default: nothing installed).
+mkinstallstubs() {
+  local dir="${TMPDIR:-/tmp}/ai-sdlc-tests/$1" c
+  rm -rf "$dir"; mkdir -p "$dir/bin" "$dir/home"
+  printf '%s\n' "${2:-[]}" > "$dir/claude.json"
+  printf '%s\n' "${3:-[]}" > "$dir/agy.json"
+  printf '%s\n' "${4:-No plugins found}" > "$dir/opencode.txt"
+  echo '[]' > "$dir/claude-mkt.json"
+  for c in claude agy opencode; do
+    cat > "$dir/bin/$c" <<STUB
+#!/bin/bash
+echo "$c \$*" >> "$dir/calls.log"
+case "$c \$*" in
+  "claude plugin list --json") cat "$dir/claude.json" ;;
+  "claude plugin marketplace list --json") cat "$dir/claude-mkt.json" ;;
+  "agy plugin list --json") cat "$dir/agy.json" ;;
+  "opencode plugin list") cat "$dir/opencode.txt" ;;
+esac
+exit 0
+STUB
+    chmod +x "$dir/bin/$c"
+  done
+  : > "$dir/calls.log"
+  echo "$dir"
+}
+
+# run_install <stubdir> <args...>: install.sh with the stub CLIs and the fake HOME; the superpowers sha is
+# taken from <stubdir>/sp.sha when mkvendor wrote one (a local stand-in clone cannot have the real sha)
+run_install() {
+  local d="$1"; shift
+  HOME="$d/home" AI_SDLC_CLAUDE_CLI="$d/bin/claude" AI_SDLC_AGY_CLI="$d/bin/agy" \
+    AI_SDLC_OPENCODE_CLI="$d/bin/opencode" AI_SDLC_SUPERPOWERS_SHA="$(cat "$d/sp.sha" 2>/dev/null)" bash "$INSTALL" "$@"
+}
+
+# fingerprint of the real user-level state: Claude settings, OpenCode global config, agy plugin list
+real_tool_state() {
+  local f
+  for f in "$HOME/.claude/settings.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc"; do
+    if [ -f "$f" ]; then echo "$f $(shasum "$f" | cut -d' ' -f1)"; else echo "$f absent"; fi
+  done
+  if command -v agy >/dev/null 2>&1; then agy plugin list --json 2>&1 | shasum; else echo "agy absent"; fi
+}
+
+check_install_dry_run() {
+  local d before after out rc want got v sp ai
+  d=$(mkinstallstubs install_dry_run)
+  before=$(real_tool_state)
+  out=$(run_install "$d" --dry-run all </dev/null 2>&1); rc=$?
+  after=$(real_tool_state)
+  v=$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$REPO/.claude-plugin/plugin.json" | head -1)
+  sp="$d/home/.ai-sdlc/vendor/superpowers-7.0.2"; ai="$d/home/.ai-sdlc/vendor/ai-sdlc-$v"
+  want=$(cat <<WANT
++ claude plugin marketplace add Abhi258054444/Ai-SDLC
++ claude plugin install ai-sdlc@ai-sdlc
++ claude plugin install superpowers@ai-sdlc
++ claude plugin disable superpowers@claude-plugins-official
++ opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2
++ opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v$v
++ git clone --branch v7.0.2 --depth 1 https://github.com/obra/superpowers.git $sp
++ agy plugin uninstall superpowers
++ agy plugin install $sp
++ git clone --branch v$v --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git $ai
++ agy plugin install $ai
+WANT
+)
+  got=$(grep '^+ ' <<<"$out")
+  [ "$rc" = 0 ] || { fail "rc=$rc"; echo "$out"; return; }
+  [ "$v" = 1.0.0 ] || { fail "plugin version $v"; return; }
+  [ "$got" = "$want" ] || { fail "printed commands differ"; diff <(echo "$want") <(echo "$got"); return; }
+  [ "$before" = "$after" ] || { fail "real tool state changed"; diff <(echo "$before") <(echo "$after"); return; }
+  grep -vE '^(claude plugin list --json|claude plugin marketplace list --json|agy plugin list --json|opencode plugin list)$' \
+    "$d/calls.log" | grep -q . && { fail "mutating CLI call in dry-run:"; cat "$d/calls.log"; return; }
+  [ -e "$d/home/.ai-sdlc" ] && { fail "dry-run created ~/.ai-sdlc"; return; }
+  pass
+}
+
+# a real run without --yes and without a terminal refuses before calling any CLI
+check_install_needs_tty() {
+  local d out rc
+  d=$(mkinstallstubs install_needs_tty)
+  out=$(run_install "$d" claude </dev/null 2>&1); rc=$?
+  if [ "$rc" = 2 ] && grep -qF -- '--yes' <<<"$out" && [ ! -s "$d/calls.log" ]; then pass
+  else fail "rc=$rc"; echo "$out"; cat "$d/calls.log"; fi
+}
+
+check_install_usage() {
+  local d rc1 rc2
+  d=$(mkinstallstubs install_usage)
+  run_install "$d" --dry-run bogus >/dev/null 2>&1; rc1=$?
+  run_install "$d" --dry-run >/dev/null 2>&1; rc2=$?
+  if [ "$rc1" = 2 ] && [ "$rc2" = 2 ]; then pass; else fail "bogus rc=$rc1, no tool rc=$rc2"; fi
+}
+
+# mkvendor <dir> <tag>: a local git repo whose HEAD carries <tag> (stands in for a finished clone)
+mkvendor() {
+  mkdir -p "$1" && git -C "$1" init -q && git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m v \
+    && git -C "$1" tag "$2"
+}
+
+# --yes against stubs: nothing installed in claude/opencode, agy has the unpinned partner superpowers;
+# vendor clones already present → exactly the expected mutating calls, in order, and no git clone
+check_install_yes_stubs() {
+  local d out rc want got
+  d=$(mkinstallstubs install_yes_stubs \
+    '[{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":true}]' \
+    '[{"name":"superpowers","enabled":true,"version":"7.0.2-agy.x","source":"antigravity-plugins-partners"}]')
+  mkvendor "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
+  git -C "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$d/sp.sha"
+  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.0.0" v1.0.0
+  out=$(run_install "$d" --yes all </dev/null 2>&1); rc=$?
+  want=$(cat <<WANT
+claude plugin marketplace add Abhi258054444/Ai-SDLC
+claude plugin install ai-sdlc@ai-sdlc
+claude plugin install superpowers@ai-sdlc
+claude plugin disable superpowers@claude-plugins-official
+opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2
+opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0
+agy plugin uninstall superpowers
+agy plugin install $d/home/.ai-sdlc/vendor/superpowers-7.0.2
+agy plugin install $d/home/.ai-sdlc/vendor/ai-sdlc-1.0.0
+WANT
+)
+  got=$(grep -vE ' (list|marketplace list)( --json)?$' "$d/calls.log")
+  [ "$rc" = 0 ] || { fail "rc=$rc"; echo "$out"; return; }
+  [ "$got" = "$want" ] || { fail "calls differ"; diff <(echo "$want") <(echo "$got"); return; }
+  grep -qF 'skip git clone superpowers' <<<"$out" || { fail "vendor clone not skipped"; echo "$out"; return; }
+  pass
+}
+
+# everything already in place → only skip lines, no mutating call
+check_install_idempotent() {
+  local d out rc
+  d=$(mkinstallstubs install_idempotent \
+    '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.0.0","scope":"user","enabled":true}]' \
+    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"local"},{"name":"ai-sdlc","enabled":true,"version":"1.0.0","source":"local"}]' \
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0')")
+  echo '[{"name":"ai-sdlc","source":"github","repo":"Abhi258054444/Ai-SDLC"}]' > "$d/claude-mkt.json"
+  mkvendor "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
+  git -C "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$d/sp.sha"
+  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.0.0" v1.0.0
+  out=$(run_install "$d" --yes all </dev/null 2>&1); rc=$?
+  if [ "$rc" = 0 ] && ! grep -vE ' (list|marketplace list)( --json)?$' "$d/calls.log" | grep -q . \
+      && [ "$(grep -c '^skip ' <<<"$out")" -ge 9 ] && ! grep -q '^+ ' <<<"$out"; then pass
+  else fail "rc=$rc"; echo "$out"; cat "$d/calls.log"; fi
+}
+
+# a vendor folder carrying the v7.0.2 tag on another commit than the pinned sha is not used
+check_install_vendor_wrong_sha() {
+  local d out rc
+  d=$(mkinstallstubs install_vendor_wrong_sha)
+  mkvendor "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
+  out=$(run_install "$d" --yes antigravity </dev/null 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -qF 'is not a clone at v7.0.2 (22f0b463e7a5e579904dd6211a520321035526f7)' <<<"$out" \
+      && ! grep -q 'agy plugin install' "$d/calls.log"; then pass
+  else fail "rc=$rc"; echo "$out"; cat "$d/calls.log"; fi
+}
+
 # ---- runner (keep last) ----
 ONLY=""
 if [ "${1:-}" = "--only" ]; then ONLY="${2:-}"; fi
