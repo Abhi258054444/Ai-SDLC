@@ -1,0 +1,9 @@
+{
+  "name": "ai-sdlc",
+  "version": "1.0.0",
+  "description": "AI-native dev lifecycle skills for Claude Code, OpenCode and Antigravity",
+  "type": "module",
+  "main": ".opencode/plugins/ai-sdlc.js",
+  "license": "MIT",
+  "keywords": ["sdlc", "lifecycle", "skills", "workflow"]
+}

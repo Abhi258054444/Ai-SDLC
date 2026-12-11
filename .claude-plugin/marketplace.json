@@ -1,0 +1,26 @@
+{
+  "name": "ai-sdlc",
+  "description": "ai-sdlc lifecycle plugin plus its pinned superpowers dependency",
+  "owner": {
+    "name": "Abhi258054444"
+  },
+  "plugins": [
+    {
+      "name": "ai-sdlc",
+      "description": "AI-native dev lifecycle: brainstorm, plan, implement with subagents, review and finish",
+      "version": "1.0.0",
+      "source": "./"
+    },
+    {
+      "name": "superpowers",
+      "description": "Superpowers skills library, pinned to v7.0.2",
+      "version": "7.0.2",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/obra/superpowers.git",
+        "ref": "v7.0.2",
+        "sha": "22f0b463e7a5e579904dd6211a520321035526f7"
+      }
+    }
+  ]
+}
