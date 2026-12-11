@@ -60,6 +60,60 @@ check_only_unknown_fails() {
   if bash "$REPO/tests/run.sh" --only nope >/dev/null 2>&1; then fail "unknown --only exited 0"; else pass; fi
 }
 
+LEAK_PATTERN='/Users/|obmac|Ai_Native_Dev|logowiz|LogoWiz|com\.bg\.logomaker|com\.nra\.logomaker|Medium_Phone|Medium_Tablet|5xuhj0ry|harness/|ob-harness'
+
+check_leak_check() {
+  local hits
+  hits=$(cd "$REPO" && grep -rInE "$LEAK_PATTERN" . \
+    --exclude-dir=docs --exclude-dir=.git --exclude-dir=.superpowers --exclude-dir=node_modules 2>/dev/null \
+    | grep -v '^\./tests/run\.sh:')
+  if [ -z "$hits" ]; then pass; else fail "forbidden strings found:"; echo "$hits" | head -20; fi
+}
+
+check_skill_frontmatter() {
+  local d name ok=1 n=0
+  for d in "$REPO"/skills/*/; do
+    [ -f "$d/SKILL.md" ] || continue
+    n=$((n+1)); name=$(basename "$d")
+    grep -qx "name: $name" "$d/SKILL.md" || { fail "$name: name: does not match folder"; ok=0; }
+    grep -qE '^description: .+' "$d/SKILL.md" || { fail "$name: missing description:"; ok=0; }
+  done
+  [ "$n" -gt 0 ] || { fail "no skills/*/SKILL.md"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
+check_rules_complete() {
+  local f="$REPO/skills/sdlc-lifecycle/references/lifecycle-rules.md" i w ok=1
+  [ -f "$f" ] || { fail "missing $f"; return; }
+  [ "$(head -1 "$f")" = "<!-- ai-sdlc lifecycle rules v1.0.0 -->" ] || { fail "stamp line"; ok=0; }
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    grep -qE "^$i\. \*\*[^*]+\*\*" "$f" || { fail "rule $i missing or not bold-titled"; ok=0; }
+  done
+  for w in 'Before design approval' '--untracked-files=no' 'git commit -- <paths>' 'backup/' 'docs/superpowers/'; do
+    grep -qF -- "$w" "$f" || { fail "missing: $w"; ok=0; }
+  done
+  [ "$ok" = 1 ] && pass
+}
+
+check_skill_modes() {
+  local f="$REPO/skills/sdlc-lifecycle/SKILL.md" h ok=1
+  [ -f "$f" ] || { fail "missing $f"; return; }
+  for h in '## start' '## resume' '## init' '## doctor'; do
+    grep -qx -- "$h.*" "$f" || { fail "missing heading $h"; ok=0; }
+  done
+  grep -qF 'git rev-parse --show-toplevel' "$f" || { fail "missing git rev-parse --show-toplevel"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
+check_tool_notes() {
+  local f="$REPO/skills/sdlc-lifecycle/references/tool-notes.md" w ok=1
+  [ -f "$f" ] || { fail "missing $f"; return; }
+  for w in 'Claude Code' 'OpenCode' 'Antigravity' 'superpowers:<name>' 'task artifact'; do
+    grep -qF -- "$w" "$f" || { fail "missing: $w"; ok=0; }
+  done
+  [ "$ok" = 1 ] && pass
+}
+
 # ---- runner (keep last) ----
 ONLY=""
 if [ "${1:-}" = "--only" ]; then ONLY="${2:-}"; fi
