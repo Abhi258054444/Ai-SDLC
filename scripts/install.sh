@@ -267,7 +267,7 @@ install_antigravity() {
       let list; try { list = JSON.parse(process.argv[1]); } catch (e) { list = null; }
       if (!Array.isArray(list)) { console.log("ERR"); process.exit(0); }
       const v = process.argv[2], av = process.argv[3], name = p => p.name || p.id || "";
-      const isLocal = s => !s || s === "local" || s.startsWith("local") || s.includes("/");
+      const isLocal = s => !s || s === "antigravity" || s === "local" || s.startsWith("local") || s.includes("/");
       const desc = p => name(p) + " " + p.version + " from " + (p.source || "local") + (p.enabled === false ? " (disabled)" : "");
       const sp = list.filter(p => name(p).split("@")[0] === "superpowers");
       const pinned = sp.filter(p => p.enabled !== false && String(p.version) === v && isLocal(p.source));

@@ -198,7 +198,7 @@ check_antigravity() {
     let list; try { list = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) { list = null; }
     if (!Array.isArray(list)) { console.log("SP|ERR|plugin list output is not a JSON list"); console.log("AI|ERR|plugin list output is not a JSON list"); process.exit(0); }
     const v = process.argv[1], av = (process.argv[2] || "").replace(/^v/, ""), name = p => p.name || p.id || "";
-    const isLocal = s => !s || s === "local" || s.startsWith("local") || s.includes("/");
+    const isLocal = s => !s || s === "antigravity" || s === "local" || s.startsWith("local") || s.includes("/");
     const sp = list.filter(p => name(p).split("@")[0] === "superpowers" && p.enabled !== false);
     const desc = p => name(p) + " " + p.version + " from " + (p.source || "local");
     if (sp.length === 1 && String(sp[0].version) === v && isLocal(sp[0].source))

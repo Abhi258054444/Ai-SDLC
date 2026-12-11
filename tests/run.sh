@@ -342,6 +342,34 @@ FAKE
   else fail "antigravity ai-sdlc version mismatch should fail (rc=$rc)"; echo "$out"; fi
 }
 
+# doctor: Antigravity treats source "antigravity" (real agy local install) as local,
+# while "antigravity-plugins-partners" still fails
+check_doctor_agy_local_source() {
+  local dir bin out rc
+  dir=$(mkinitfixture doctor_agy_local_source); bin="$dir.bin"
+  rm -rf "$bin"; mkdir -p "$bin"
+  cat > "$bin/agy" <<'FAKE'
+#!/bin/bash
+echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.0.0","source":"antigravity","path":"/tmp/ai"}]'
+FAKE
+  chmod +x "$bin/agy"
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
+    bash "$DOCTOR" --tool antigravity "$dir" 2>&1); rc=$?
+  if [ "$rc" != 0 ] || ! grep -q '^PASS superpowers_single_pinned: antigravity:' <<<"$out" \
+      || ! grep -q '^PASS ai_sdlc_installed: antigravity:' <<<"$out"; then
+    fail "antigravity source should pass (rc=$rc)"; echo "$out"; return
+  fi
+
+  cat > "$bin/agy" <<'FAKE'
+#!/bin/bash
+echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity-plugins-partners"},{"name":"ai-sdlc","enabled":true,"version":"1.0.0","source":"antigravity"}]'
+FAKE
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
+    bash "$DOCTOR" --tool antigravity "$dir" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL superpowers_single_pinned: antigravity:' <<<"$out"; then pass
+  else fail "antigravity-plugins-partners source should fail (rc=$rc)"; echo "$out"; fi
+}
+
 # ---- init ----
 # mkandroidfixture <name>: git repo with settings.gradle and app/build.gradle (applicationId com.example.app,
 # flavors V1 and V2); a fake emulator CLI listing one phone and one tablet AVD is at <dir>.bin/emulator
@@ -783,6 +811,27 @@ check_install_agy_local_other_version() {
   if [ "$rc" = 1 ] && grep -qxF 'FAIL antigravity: superpowers 7.0.1 from local is installed; remove it yourself and rerun' <<<"$out" \
       && ! mutating_calls "$d" | grep -q .; then pass
   else fail "rc=$rc"; echo "$out"; mutating_calls "$d"; fi
+}
+
+# Antigravity: real agy local install reports source "antigravity" — 7.0.2 skips, 7.0.1 is foreign
+check_install_agy_local_source() {
+  local d out rc
+  d=$(mkinstallstubs install_agy_local_source_ok '[]' \
+    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.0.0","source":"antigravity","path":"/tmp/ai"}]')
+  vendor_ready "$d"
+  out=$(run_install "$d" --yes antigravity </dev/null 2>&1); rc=$?
+  if [ "$rc" != 0 ] || ! grep -qxF 'skip agy install superpowers: already done' <<<"$out" \
+      || ! grep -qxF 'skip agy install ai-sdlc: already done' <<<"$out" || mutating_calls "$d" | grep -q .; then
+    fail "source antigravity 7.0.2 should skip (rc=$rc)"; echo "$out"; mutating_calls "$d"; return
+  fi
+
+  d=$(mkinstallstubs install_agy_local_source_foreign '[]' \
+    '[{"name":"superpowers","enabled":true,"version":"7.0.1","source":"antigravity","path":"/tmp/sp"}]')
+  vendor_ready "$d"
+  out=$(run_install "$d" --yes antigravity </dev/null 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -qxF 'FAIL antigravity: superpowers 7.0.1 from antigravity is installed; remove it yourself and rerun' <<<"$out" \
+      && ! mutating_calls "$d" | grep -q .; then pass
+  else fail "source antigravity 7.0.1 should be foreign (rc=$rc)"; echo "$out"; mutating_calls "$d"; fi
 }
 
 # Claude: another enabled superpowers (any scope, not the official one) → note and rc 1
