@@ -1,0 +1,55 @@
+# Code practices (implementers follow, reviewers mark each line)
+
+Project-specific names (logger, keys file, image loader, API helpers, type enum) are in `.ai-sdlc/profile.md`.
+"Present a plan and wait for confirmation" in any instruction file is met by the approved plan (lifecycle rule 2).
+
+Edit this file when a review or a correction shows a missing rule: one testable sentence per line, next free number.
+
+## Structure and reuse
+- **CP-01** User-visible text, colours, sizes and styles live in the project's resource/theme/translation files; no hardcoded user-visible text or magic numbers in code or markup.
+- **CP-02** Variants of one screen (phone/tablet, mobile/desktop) share one logic/helper module; no logic copied between them.
+- **CP-03** Type-specific behaviour goes through the project's type enum or registry (see CP-22), not `if (type == X)` in screens.
+- **CP-04** Before a new screen, component or dialog, the design names the existing host it considered reusing and why it was or wasn't reused.
+- **CP-05** Every new public function, enum/registry accessor and key constant has at least one production caller (grep proof in the review).
+
+## Logging and errors
+- **CP-06** Logging uses the project's logger (see the profile), never raw `print`/`console` output; the log tag is the real class or module name (see CP-21).
+- **CP-07** No empty or log-less `catch`/error handlers.
+- **CP-08** No bearer tokens, API keys or secrets in logs; temporary diagnostic logs are removed before the task ends.
+
+## Screens
+- **CP-09** Every new screen applies safe-area, system-bar and keyboard insets the way the project does (see the profile).
+- **CP-10** Text uses the project's own font families and weights from Figma; no substitutes.
+- **CP-11** Icons and images are project assets exported from Figma; no platform stock icons and no remote Figma URLs.
+- **CP-12** Controls that start work, submit or navigate have a double-tap/double-submit guard.
+- **CP-13** Back/navigation handling follows the project's pattern.
+
+## Network, images, lifecycle
+- **CP-14** Images load through the project's image loader/component, not ad-hoc calls.
+- **CP-15** API calls use the project's API helpers, are identifiable, and are cancelled when their screen is torn down.
+- **CP-16** UI updates from async callbacks first check that the screen/component is still alive; timers and background jobs are cancelled on teardown.
+- **CP-17** Screen state that must survive rotation, reload or process death is saved the project's way.
+- **CP-18** Serialized models map every field name explicitly, so renaming a field cannot break the wire format.
+
+## Quality gates
+- **CP-19** No new lint errors versus the baseline recorded at the start of the plan (TE-04).
+- **CP-20** Unit tests for new logic exist and were seen failing before the code was written.
+
+## Defensive checks, type-driven screens, data keys
+- **CP-21** Defensive checks are positive, compound, logged and placed only where needed:
+  - Positive check with the logic **inside** the `if`; never a negative check with an early return.
+  - Every check has an `else` that logs an error through the project's logger as `"<method>: <variable(s)> is/are <reason>"`; never a silent skip and never vague text (`"null"`, `"error"`). A compound check's message names every variable checked.
+  - Several checks on one path are **one** compound condition (null → empty → bounds), not nested `if`s.
+  - Full descriptive variable names (`itemView`, `itemList`, `position`); never `v`, `a`, `pos`.
+  - Add a check only for values from navigation arguments, API responses, callbacks, functions that can return null, parameters, and index access. Never on values created in the same function, on literals/constants, or speculatively.
+  ```
+  // ❌ if (item == null) return;
+  // ✅ if (itemList != null && position >= 0 && position < itemList.size()) { ... }
+  //    else { logger.error(TAG, "bindItem: itemList or position " + position + " is invalid"); }
+  ```
+- **CP-22** Type-driven screens come from one enum/registry file: one entry per type, one accessor per property (title, description, icon, …), each with a mandatory default (`""` for text, `0`/empty for numbers and resource ids). Unknown resources use the default and are flagged in the report, never invented; no entries that were not requested. Screens call only the accessors, with no hardcoded strings or resource ids, so adding a type changes only that file.
+- **CP-23** Every key used to pass data between screens/components (navigation arguments, route/query params, message or storage keys) is a named constant from the project's keys file (see the profile), imported, never a string literal; a missing key is first added to that file.
+
+## Reviewer output
+One line per rule, CP-01…CP-23:
+`CP-nn PASS|FAIL|N/A <file:line or reason>`

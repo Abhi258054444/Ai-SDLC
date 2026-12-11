@@ -1,0 +1,28 @@
+# Figma check (every task that adds or changes a screen)
+
+The controller, not a helper, signs off each screen.
+Edit this file when a mismatch slips through: add the check that would have caught it.
+
+## Capture
+- **FC-01** Export each Figma frame the task touches (figma-bridge `save_screenshots`, or the board PNG) as `<screen>-figma.png`.
+- **FC-02** Screenshot the same screen on the **phone** and the **tablet** emulator (`.ai-sdlc/rules/test-environment.md`) as `<screen>-app-phone.png` / `<screen>-app-tablet.png`.
+- **FC-03** Capture every **state** Figma shows: empty, filled, selected, keyboard open, loading, error. One image set per state.
+- **FC-04** Use real test content that matches Figma's sample (same text length, same image ratio) where possible.
+- **FC-05** Store everything in `docs/superpowers/visual-checks/task-N/` with a `README.md` holding the table below.
+
+## Compare
+- **FC-06** Compare the images at **equal width**, side by side.
+- **FC-07** Measure vertical positions as fractions of the height below the status bar (Figma frame height minus its status bar; emulator height minus its status bar).
+- **FC-08** Check the relative **scale** of text and controls: font sizes, icon sizes and control heights look the same size relative to screen width.
+- **FC-09** Check how rows **wrap** and their order (chip rows, button rows): the same items on the same lines as Figma (e.g. 2 / 2 / 3).
+- **FC-10** Check full-width rows reach the same left and right margins as Figma.
+- **FC-11** Check empty space: no extra **gap** or missing gap between sections, and above fixed bottom buttons.
+- **FC-12** Check colours, corner radii, strokes and selected/unselected styles.
+- **FC-13** Check every text string against Figma copy, word for word.
+- **FC-14** On the tablet, check the layout is the project's tablet version (centred column or `sw600dp` layout), not a stretched phone layout.
+
+## Record
+- **FC-15** Table per screen and state: `Element | Figma | Phone | Tablet | Match (✅/❌) | Note`.
+- **FC-16** A row is ✅ only after the controller has **opened** the Figma image and the app image itself. A helper's ✅ is a claim, not evidence.
+- **FC-17** Accepted differences (not ❌): OS status/navigation bar, OS-owned screens such as the system photo picker, live values versus Figma sample values (e.g. coin cost). Name each one in the Note column.
+- **FC-18** Any ❌ goes back to the implementer as a fix round; the task is not complete while one remains.

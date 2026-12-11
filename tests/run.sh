@@ -114,6 +114,46 @@ check_tool_notes() {
   [ "$ok" = 1 ] && pass
 }
 
+TEMPLATE_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/test-environment.md)
+TEMPLATE_PLACEHOLDERS='APP_NAME PACKAGES FLAVORS ASSEMBLE_TASK UNIT_TEST_TASK LINT_TASK PHONE_AVD TABLET_AVD'
+
+# has_ids <file> <prefix> <last>: every <prefix>-01..<last> is defined exactly once as **<prefix>-nn**
+has_ids() {
+  local f="$1" p="$2" last="$3" i id n
+  for i in $(seq -w 1 "$last"); do
+    id="$p-$i"; n=$(grep -cF "**$id**" "$f")
+    [ "$n" = 1 ] || { fail "$f: $id defined $n times"; return 1; }
+  done
+}
+
+check_templates_complete() {
+  local t="$REPO/templates" set f ph hits ok=1
+  for set in android generic; do
+    for f in "${TEMPLATE_FILES[@]}"; do
+      [ -s "$t/$set/.ai-sdlc/$f" ] || { fail "missing templates/$set/.ai-sdlc/$f"; ok=0; }
+    done
+  done
+  [ "$ok" = 1 ] || return
+  for set in android generic; do
+    has_ids "$t/$set/.ai-sdlc/rules/code-practices.md" CP 23 || ok=0
+    has_ids "$t/$set/.ai-sdlc/rules/figma-check.md" FC 18 || ok=0
+    has_ids "$t/$set/.ai-sdlc/rules/test-environment.md" TE 10 || ok=0
+  done
+  hits=$(grep -rlF '~/AGENTS.md' "$t") && { fail "~/AGENTS.md pointer in: $hits"; ok=0; }
+  for ph in $TEMPLATE_PLACEHOLDERS; do
+    grep -qF "{{$ph}}" "$t/android/.ai-sdlc/rules/test-environment.md" \
+      || { fail "android test-environment lacks {{$ph}}"; ok=0; }
+  done
+  # only the known placeholders may appear (Task 5 fills exactly these)
+  hits=$(grep -rhoE '\{\{[A-Z_]+\}\}' "$t/android" | tr -d '{}' | sort -u \
+    | grep -vxF -f <(tr ' ' '\n' <<<"$TEMPLATE_PLACEHOLDERS"))
+  [ -z "$hits" ] || { fail "unknown placeholders: $hits"; ok=0; }
+  grep -rqF '{{' "$t/generic" && { fail "generic set has {{placeholders}} (android only)"; ok=0; }
+  hits=$(grep -rliE 'ObLogger|Extras|Gradle' "$t/generic") && { fail "Android words in generic: $hits"; ok=0; }
+  grep -qF 'TODO(user):' "$t/generic/.ai-sdlc/rules/test-environment.md" || { fail "generic TE has no TODO(user):"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
 # ---- runner (keep last) ----
 ONLY=""
 if [ "${1:-}" = "--only" ]; then ONLY="${2:-}"; fi

@@ -1,0 +1,77 @@
+# Code practices (implementers follow, reviewers mark each line)
+
+Background and examples for every line: the plugin's `reference/android-architecture.md` and the app profile
+`.ai-sdlc/profile.md`. CP-21…CP-23 hold the defensive-check, enum-screen and `Extras`-key rules in full.
+"Present a plan and wait for confirmation" in those rules is met by the approved plan (lifecycle rule 2).
+
+Edit this file when a review or a correction shows a missing rule: one testable sentence per line, next free number.
+
+## Structure and reuse
+- **CP-01** Strings, colours, dimens and styles live in `res/values*`; no hardcoded user-visible text or magic numbers in Java/XML.
+- **CP-02** Phone and tablet (`*Tab`, `sw600dp`) share one logic/helper class; no logic copied between them.
+- **CP-03** Tool-specific behaviour goes through the project's tool enum (switch getters with a `default`, see CP-22), not `if (tool == X)` in screens.
+- **CP-04** Before a new Fragment/Adapter/BottomSheet, the design names the existing host it considered reusing and why it was or wasn't reused.
+- **CP-05** Every new public method, enum getter and `Extras` key has at least one production caller (grep proof in the review).
+
+## Logging and errors
+- **CP-06** Logging uses `ObLogger` (imported), never `android.util.Log`; `TAG` is the real class name (see CP-21).
+- **CP-07** No empty or log-less `catch` blocks.
+- **CP-08** No Bearer tokens, API keys or secrets in logs; temporary diagnostic logs are removed before the task ends.
+
+## Screens
+- **CP-09** Every new screen applies system-bar and IME insets the way the project does (see the app profile).
+- **CP-10** Text uses the project's own `@font/*` families and weights from Figma; no substitutes.
+- **CP-11** Icons and images are project drawables exported from Figma; no `@android:drawable/*` and no remote Figma URLs.
+- **CP-12** Tap targets that start work or navigate have a double-tap guard.
+- **CP-13** Back handling follows the project's `OnBackPressedCallback` pattern.
+
+## Network, images, lifecycle
+- **CP-14** Images load through the project's image loader (`ImageLoader`/`GlideImageLoader`), not raw Glide/Picasso calls.
+- **CP-15** API calls use the project's helpers (`MyVolley`, `*ApiHelper`), are tagged, and are cancelled on teardown.
+- **CP-16** UI updates from callbacks are guarded with `AppUtils.isValidContext(...)`; handlers/executors are cancelled on teardown.
+- **CP-17** Screen state that must survive rotation or process death is saved in `onSaveInstanceState`.
+- **CP-18** Gson models keep `@SerializedName` on every field.
+
+## Quality gates
+- **CP-19** No new lint errors versus the baseline recorded at the start of the plan.
+- **CP-20** Unit tests for new logic exist and were seen failing before the code was written.
+
+## Defensive checks, enum screens, Intent/Bundle keys
+- **CP-21** Defensive checks are positive, compound, logged and placed only where needed:
+  - Positive check with the logic **inside** the `if`; never a negative check with an early return.
+  - Every check has an `else` that logs `ObLogger.e(TAG, "<method>: <variable(s)> is/are <reason>")`; never a silent skip and never vague text (`"null"`, `"error"`, `"check failed"`). A compound check's message names every variable checked.
+  - Several checks on one path are **one** compound condition (null → empty → bounds), not nested `if`s.
+  - Full descriptive variable names (`itemView`, `itemList`, `position`); never `v`, `a`, `pos`.
+  - `ObLogger` is `com.ui.obLogger.ObLogger`, imported (no fully qualified calls, no `android.util.Log`); `private static final String TAG = "<ActualClassName>";` is added if missing.
+  - Add a check only for: objects from an Intent/Bundle/API response/adapter callback or a method that can return `null` (null); views from `findViewById` or parameters (null); collection parameters (null + empty); index/position access and `.get(i)` (empty + bounds; adapter positions: null + empty + bounds). Never on locals created with `new` in the same method, on literals/constants, or speculatively.
+  ```java
+  // ❌ if (v == null) return;  if (data == null || data.isEmpty()) return;  if (pos >= data.size()) return;
+  // ✅
+  if (itemView != null && itemList != null && !itemList.isEmpty()
+          && position >= 0 && position < itemList.size()) {
+      // bind logic
+  } else {
+      ObLogger.e(TAG, "bindItem: null or invalid state — itemView, itemList, or position");
+  }
+  ```
+- **CP-22** Tool/type-driven screens come from one standalone enum file: one constant per tool, one method per property (`getTitle()`, `getDescription()`, `getIcon()`, …) each a `switch (this)` with a mandatory `default` (`""` for strings, `0` for ints/resource ids). Unknown resource ids are `0` and flagged in the report, never invented; no constants that were not requested. Screens/adapters call only `toolType.getX()` (enum parameter null-checked per CP-21), with no hardcoded strings or resource ids, so adding a tool changes only the enum file.
+  ```java
+  // ❌ titleTextView.setText("Logo Generator"); iconImageView.setImageResource(R.drawable.ic_tool_generate);
+  // ✅ titleTextView.setText(toolType.getTitle()); iconImageView.setImageResource(toolType.getIcon());
+  public String getTitle() {
+      switch (this) {
+          case TOOL_1: return "Logo Generator";
+          default:     return "";
+      }
+  }
+  ```
+- **CP-23** Every Intent extra and Bundle key is an `Extras.EXTRA_*` constant (`com.core.constants.Extras`, imported; never fully qualified, never a string literal); a missing key is first added to `Extras.java` as a `public static final String`.
+  ```java
+  // ❌ bundle.putBoolean("is_come_from_brand_kit", true);
+  // ❌ bundle.putBoolean(com.core.constants.Extras.EXTRA_IS_COME_FROM_BRAND_KIT, true);
+  // ✅ bundle.putBoolean(Extras.EXTRA_IS_COME_FROM_BRAND_KIT, true);
+  ```
+
+## Reviewer output
+One line per rule, CP-01…CP-23:
+`CP-nn PASS|FAIL|N/A <file:line or reason>`
