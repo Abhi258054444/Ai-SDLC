@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# ai-sdlc doctor: checks that a project is set up for the lifecycle and that each installed AI tool has
+# exactly one superpowers, pinned at 7.0.2, plus ai-sdlc. Read-only: changes nothing.
+#
+# Usage: doctor.sh [--project-only] [dir]
+#   dir             any folder inside the project (default: .); project = git rev-parse --show-toplevel
+#   --project-only  skip the per-tool checks
+# Output: one line per check, "PASS|FAIL|INFO <check>: <detail>". Exit 1 if any FAIL.
+#
+# Project checks: git_repo, ai_sdlc_files, rules_stamp_current, agents_md_pointer, todo_user (INFO).
+# Tool checks (per tool found): superpowers_single_pinned, ai_sdlc_installed; adb / emulator (INFO).
+#
+# Tool CLIs: found on PATH (OpenCode also at /Applications/OpenCode.app/Contents/Resources/opencode-cli).
+# Environment overrides (used instead of the lookup when set; a path that is not executable = tool absent):
+#   AI_SDLC_CLAUDE_CLI    Claude Code CLI   (default: claude on PATH)
+#   AI_SDLC_AGY_CLI       Antigravity CLI   (default: agy on PATH)
+#   AI_SDLC_OPENCODE_CLI  OpenCode CLI      (default: opencode on PATH, else the OpenCode.app CLI)
+# A tool that is absent is skipped with an INFO line.
+
+PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SP_VERSION="7.0.2"
+SP_OPENCODE_SPEC="superpowers@git+https://github.com/obra/superpowers.git#v$SP_VERSION"
+OPENCODE_APP_CLI="/Applications/OpenCode.app/Contents/Resources/opencode-cli"
+PROJECT_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/test-environment.md lifecycle-rules.md)
+AGENTS_MARKER='<!-- ai-sdlc:start -->'
+
+PROJECT_ONLY=0
+DIR="."
+for arg in "$@"; do
+  case "$arg" in
+    --project-only) PROJECT_ONLY=1 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "FAIL usage: unknown option $arg"; exit 1 ;;
+    *) DIR="$arg" ;;
+  esac
+done
+
+FAILED=0
+report() { # report <PASS|FAIL|INFO> <check> <detail>
+  echo "$1 $2: $3"
+  [ "$1" = FAIL ] && FAILED=1
+  return 0
+}
+
+PLUGIN_VERSION=$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' \
+  "$PLUGIN_DIR/.claude-plugin/plugin.json" 2>/dev/null | head -1)
+
+# ---- project checks ----
+PROJECT=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null)
+if [ -z "$PROJECT" ]; then
+  report FAIL git_repo "$DIR is not inside a git repository"
+  exit 1
+fi
+report PASS git_repo "$PROJECT"
+AI="$PROJECT/.ai-sdlc"
+
+missing=()
+for f in "${PROJECT_FILES[@]}"; do
+  [ -s "$AI/$f" ] || missing+=(".ai-sdlc/$f")
+done
+if [ "${#missing[@]}" = 0 ]; then
+  report PASS ai_sdlc_files "all ${#PROJECT_FILES[@]} files present"
+else
+  report FAIL ai_sdlc_files "missing ${missing[*]} (run sdlc-lifecycle init)"
+fi
+
+if [ ! -s "$AI/lifecycle-rules.md" ]; then
+  report INFO rules_stamp_current "skipped: .ai-sdlc/lifecycle-rules.md missing"
+elif [ -z "$PLUGIN_VERSION" ]; then
+  report FAIL rules_stamp_current "cannot read version from $PLUGIN_DIR/.claude-plugin/plugin.json"
+else
+  stamp=$(head -1 "$AI/lifecycle-rules.md" | sed -nE 's/^<!-- ai-sdlc lifecycle rules (v?[0-9][^ ]*) -->$/\1/p')
+  if [ -z "$stamp" ]; then
+    report FAIL rules_stamp_current "first line of .ai-sdlc/lifecycle-rules.md is not an ai-sdlc stamp (run sdlc-lifecycle init --update)"
+  elif [ "${stamp#v}" = "${PLUGIN_VERSION#v}" ]; then
+    report PASS rules_stamp_current "$stamp == plugin $PLUGIN_VERSION"
+  else
+    report FAIL rules_stamp_current "project rules $stamp, plugin $PLUGIN_VERSION (run sdlc-lifecycle init --update)"
+  fi
+fi
+
+if [ -f "$PROJECT/AGENTS.md" ] && grep -qF -- "$AGENTS_MARKER" "$PROJECT/AGENTS.md"; then
+  report PASS agents_md_pointer "AGENTS.md has the ai-sdlc block"
+else
+  report FAIL agents_md_pointer "AGENTS.md lacks $AGENTS_MARKER (run sdlc-lifecycle init)"
+fi
+
+todo=0
+[ -d "$AI" ] && todo=$(grep -rhoF 'TODO(user):' "$AI" 2>/dev/null | wc -l | tr -d ' ')
+report INFO todo_user "$todo TODO(user): line(s) in .ai-sdlc/"
+
+if [ "$PROJECT_ONLY" = 1 ]; then
+  exit "$FAILED"
+fi
+
+# ---- tool checks ----
+# find_cli <override-value> <name> [fallback-path]: prints the CLI path, or nothing when absent
+find_cli() {
+  if [ -n "$1" ]; then
+    [ -x "$1" ] && echo "$1"
+    return 0
+  fi
+  local p; p=$(command -v "$2" 2>/dev/null)
+  if [ -n "$p" ]; then echo "$p"; elif [ -n "${3:-}" ] && [ -x "$3" ]; then echo "$3"; fi
+  return 0
+}
+
+# emit <check> <tool> <lines "STATUS|detail">
+emit() {
+  local check="$1" tool="$2" line
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in
+      PASS\|*) report PASS "$check" "$tool: ${line#PASS|}" ;;
+      ERR\|*)  report FAIL "$check" "$tool: ${line#ERR|}" ;;
+      *)       report FAIL "$check" "$tool: ${line#FAIL|}" ;;
+    esac
+  done <<<"$3"
+}
+
+HAVE_NODE=1
+command -v node >/dev/null 2>&1 || HAVE_NODE=0
+
+check_claude() {
+  local cli out res
+  cli=$(find_cli "${AI_SDLC_CLAUDE_CLI:-}" claude)
+  if [ -z "$cli" ]; then
+    report INFO superpowers_single_pinned "claude: Claude Code CLI not found, skipped"
+    report INFO ai_sdlc_installed "claude: Claude Code CLI not found, skipped"
+    return
+  fi
+  # `enabled` in this list is resolved for the working directory, so run it from the project
+  if ! out=$(cd "$PROJECT" && "$cli" plugin list --json 2>/dev/null); then
+    report FAIL superpowers_single_pinned "claude: '$cli plugin list --json' failed"
+    report FAIL ai_sdlc_installed "claude: '$cli plugin list --json' failed"
+    return
+  fi
+  if [ "$HAVE_NODE" = 0 ]; then
+    report FAIL superpowers_single_pinned "claude: node not found (needed to read plugin list JSON)"
+    report FAIL ai_sdlc_installed "claude: node not found (needed to read plugin list JSON)"
+    return
+  fi
+  res=$(node -e '
+    let list; try { list = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) { list = null; }
+    if (!Array.isArray(list)) { console.log("SP|ERR|plugin list output is not a JSON list"); console.log("AI|ERR|plugin list output is not a JSON list"); process.exit(0); }
+    const v = process.argv[1], id = p => p.id || p.name || "";
+    const sp = list.filter(p => id(p).split("@")[0] === "superpowers");
+    const pinned = sp.find(p => id(p) === "superpowers@ai-sdlc" && p.enabled === true && p.version === v);
+    const others = sp.filter(p => id(p) !== "superpowers@ai-sdlc" && p.enabled === true);
+    const desc = p => id(p) + " " + p.version + " (" + p.scope + ")";
+    if (pinned && others.length === 0) console.log("SP|PASS|superpowers@ai-sdlc " + v + " enabled, no other superpowers enabled");
+    else {
+      const why = [];
+      if (!pinned) why.push("superpowers@ai-sdlc " + v + " not enabled" + (sp.length ? " (installed: " + sp.map(desc).join(", ") + ")" : ""));
+      if (others.length) why.push("also enabled: " + others.map(desc).join(", "));
+      console.log("SP|FAIL|" + why.join("; ") + " (reinstall with scripts/install.sh claude)");
+    }
+    const ai = list.find(p => id(p) === "ai-sdlc@ai-sdlc" && p.enabled === true);
+    console.log(ai ? "AI|PASS|ai-sdlc@ai-sdlc " + ai.version + " enabled" : "AI|FAIL|ai-sdlc@ai-sdlc not enabled (install with scripts/install.sh claude)");
+  ' "$SP_VERSION" <<<"$out")
+  emit superpowers_single_pinned claude "$(sed -n 's/^SP|//p' <<<"$res")"
+  emit ai_sdlc_installed claude "$(sed -n 's/^AI|//p' <<<"$res")"
+}
+
+check_antigravity() {
+  local cli out res
+  cli=$(find_cli "${AI_SDLC_AGY_CLI:-}" agy)
+  if [ -z "$cli" ]; then
+    report INFO superpowers_single_pinned "antigravity: agy CLI not found, skipped"
+    report INFO ai_sdlc_installed "antigravity: agy CLI not found, skipped"
+    return
+  fi
+  if ! out=$(cd "$PROJECT" && "$cli" plugin list --json 2>/dev/null); then
+    report FAIL superpowers_single_pinned "antigravity: '$cli plugin list --json' failed"
+    report FAIL ai_sdlc_installed "antigravity: '$cli plugin list --json' failed"
+    return
+  fi
+  if [ "$HAVE_NODE" = 0 ]; then
+    report FAIL superpowers_single_pinned "antigravity: node not found (needed to read plugin list JSON)"
+    report FAIL ai_sdlc_installed "antigravity: node not found (needed to read plugin list JSON)"
+    return
+  fi
+  # pinned = the one superpowers is enabled, version 7.0.2 and not installed from a marketplace
+  # (local-path installs come from install.sh's clone of the v7.0.2 tag)
+  res=$(node -e '
+    let list; try { list = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) { list = null; }
+    if (!Array.isArray(list)) { console.log("SP|ERR|plugin list output is not a JSON list"); console.log("AI|ERR|plugin list output is not a JSON list"); process.exit(0); }
+    const v = process.argv[1], name = p => p.name || p.id || "";
+    const isLocal = s => !s || s === "local" || s.startsWith("local") || s.includes("/");
+    const sp = list.filter(p => name(p).split("@")[0] === "superpowers" && p.enabled !== false);
+    const desc = p => name(p) + " " + p.version + " from " + (p.source || "local");
+    if (sp.length === 1 && String(sp[0].version) === v && isLocal(sp[0].source))
+      console.log("SP|PASS|superpowers " + v + " from a local path (" + (sp[0].path || sp[0].source || "") + ")");
+    else if (sp.length === 0) console.log("SP|FAIL|no enabled superpowers (install with scripts/install.sh antigravity)");
+    else console.log("SP|FAIL|expected one superpowers " + v + " from a local path, found: " + sp.map(desc).join(", ") + " (reinstall with scripts/install.sh antigravity)");
+    const ai = list.find(p => name(p) === "ai-sdlc" && p.enabled !== false);
+    console.log(ai ? "AI|PASS|ai-sdlc " + ai.version + " enabled" : "AI|FAIL|ai-sdlc not installed (install with scripts/install.sh antigravity)");
+  ' "$SP_VERSION" <<<"$out")
+  emit superpowers_single_pinned antigravity "$(sed -n 's/^SP|//p' <<<"$res")"
+  emit ai_sdlc_installed antigravity "$(sed -n 's/^AI|//p' <<<"$res")"
+}
+
+check_opencode() {
+  local cli out others ai_spec
+  cli=$(find_cli "${AI_SDLC_OPENCODE_CLI:-}" opencode "$OPENCODE_APP_CLI")
+  if [ -z "$cli" ]; then
+    report INFO superpowers_single_pinned "opencode: OpenCode CLI not found, skipped"
+    report INFO ai_sdlc_installed "opencode: OpenCode CLI not found, skipped"
+    return
+  fi
+  if ! out=$(cd "$PROJECT" && "$cli" plugin list 2>/dev/null); then
+    report FAIL superpowers_single_pinned "opencode: '$cli plugin list' failed"
+    report FAIL ai_sdlc_installed "opencode: '$cli plugin list' failed"
+    return
+  fi
+  others=$(grep -oE 'superpowers@[^[:space:]]+' <<<"$out" | grep -vxF -- "$SP_OPENCODE_SPEC" | sort -u | tr '\n' ' ')
+  if grep -qF -- "$SP_OPENCODE_SPEC" <<<"$out" && [ -z "$others" ]; then
+    report PASS superpowers_single_pinned "opencode: $SP_OPENCODE_SPEC"
+  elif [ -n "$others" ]; then
+    report FAIL superpowers_single_pinned "opencode: other superpowers specs: ${others% } (reinstall with scripts/install.sh opencode)"
+  else
+    report FAIL superpowers_single_pinned "opencode: $SP_OPENCODE_SPEC not in plugin list (install with scripts/install.sh opencode)"
+  fi
+  ai_spec="ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v${PLUGIN_VERSION#v}"
+  if grep -qF -- "$ai_spec" <<<"$out"; then
+    report PASS ai_sdlc_installed "opencode: $ai_spec"
+  else
+    report FAIL ai_sdlc_installed "opencode: $ai_spec not in plugin list (install with scripts/install.sh opencode)"
+  fi
+}
+
+check_claude
+check_antigravity
+check_opencode
+
+for t in adb emulator; do
+  p=$(command -v "$t" 2>/dev/null)
+  if [ -n "$p" ]; then report INFO "$t" "$p"; else report INFO "$t" "not found on PATH (needed only for Android device checks)"; fi
+done
+
+exit "$FAILED"

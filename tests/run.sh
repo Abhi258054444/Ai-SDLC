@@ -7,6 +7,7 @@ CURRENT=""
 
 pass() { echo "PASS $CURRENT"; }
 fail() { echo "FAIL $CURRENT${1:+: $1}"; FAILED=1; }
+skip() { echo "SKIP $CURRENT${1:+: $1}"; }
 
 # mkfixture <name>: temp git repo under $TMPDIR/ai-sdlc-tests/, echoes its path
 mkfixture() {
@@ -152,6 +153,60 @@ check_templates_complete() {
   hits=$(grep -rliE 'ObLogger|Extras|Gradle' "$t/generic") && { fail "Android words in generic: $hits"; ok=0; }
   grep -qF 'TODO(user):' "$t/generic/.ai-sdlc/rules/test-environment.md" || { fail "generic TE has no TODO(user):"; ok=0; }
   [ "$ok" = 1 ] && pass
+}
+
+DOCTOR="$REPO/scripts/doctor.sh"
+
+# mkinitfixture <name> [stamp]: fixture with a complete .ai-sdlc/ (android templates + lifecycle-rules.md
+# whose stamp line is <stamp>, default the shipped one) and an AGENTS.md with the ai-sdlc marker
+mkinitfixture() {
+  local dir; dir=$(mkfixture "$1")
+  cp -R "$REPO/templates/android/.ai-sdlc" "$dir/.ai-sdlc"
+  cp "$REPO/skills/sdlc-lifecycle/references/lifecycle-rules.md" "$dir/.ai-sdlc/lifecycle-rules.md"
+  if [ -n "${2:-}" ]; then
+    { echo "<!-- ai-sdlc lifecycle rules $2 -->"; tail -n +2 "$REPO/skills/sdlc-lifecycle/references/lifecycle-rules.md"; } \
+      > "$dir/.ai-sdlc/lifecycle-rules.md"
+  fi
+  printf '# Agents\n\n<!-- ai-sdlc:start -->\nai-sdlc block\n<!-- ai-sdlc:end -->\n' > "$dir/AGENTS.md"
+  echo "$dir"
+}
+
+check_doctor_fails_without_init() {
+  local dir out rc
+  dir=$(mkfixture doctor_fails_without_init)
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL ai_sdlc_files' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+check_doctor_stale_stamp() {
+  local dir out rc
+  dir=$(mkinitfixture doctor_stale_stamp v0.9.0)
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL rules_stamp_current' <<<"$out" && grep -q '^PASS ai_sdlc_files' <<<"$out"
+  then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+check_doctor_from_subdir() {
+  skip "needs init (Task 5)"
+}
+
+check_doctor_not_git() {
+  local dir="${TMPDIR:-/tmp}/ai-sdlc-tests/doctor_not_git" out rc
+  rm -rf "$dir"; mkdir -p "$dir"
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL git_repo' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+# tool CLIs overridden to a missing path → per-tool checks are skipped with INFO, no FAIL
+check_doctor_tool_absent() {
+  local dir out rc t
+  dir=$(mkinitfixture doctor_tool_absent)
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI=/nonexistent \
+    bash "$DOCTOR" "$dir" 2>&1); rc=$?
+  for t in claude antigravity opencode; do
+    grep -q "^INFO superpowers_single_pinned: $t: " <<<"$out" || { fail "no INFO skip for $t"; echo "$out"; return; }
+  done
+  if [ "$rc" = 0 ] && ! grep -q '^FAIL' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
 }
 
 # ---- runner (keep last) ----
