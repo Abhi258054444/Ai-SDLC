@@ -2,10 +2,12 @@
 # ai-sdlc doctor: checks that a project is set up for the lifecycle and that each installed AI tool has
 # exactly one superpowers, pinned at 7.0.2, plus ai-sdlc. Read-only: changes nothing.
 #
-# Usage: doctor.sh [--project-only] [dir]
+# Usage: doctor.sh [--project-only] [--tool <claude|opencode|antigravity>] [dir]
 #   dir             any folder inside the project (default: .); project = git rev-parse --show-toplevel
 #   --project-only  skip the per-tool checks
-# Output: one line per check, "PASS|FAIL|INFO <check>: <detail>". Exit 1 if any FAIL.
+#   --tool <name>   run the per-tool checks for that tool only (the tool the lifecycle runs in); other tools
+#                   are not checked or printed. Without it, every tool found is checked.
+# Output: one line per check, "PASS|FAIL|INFO <check>: <detail>". Exit 1 if any FAIL, 2 on a usage error.
 #
 # Project checks: git_repo, ai_sdlc_files, rules_stamp_current, agents_md_pointer, todo_user (INFO).
 # Tool checks (per tool found): superpowers_single_pinned, ai_sdlc_installed; adb / emulator (INFO).
@@ -25,14 +27,21 @@ PROJECT_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/tes
 AGENTS_MARKER='<!-- ai-sdlc:start -->'
 
 PROJECT_ONLY=0
+TOOL=""
 DIR="."
-for arg in "$@"; do
-  case "$arg" in
+usage_error() { echo "FAIL usage: $1"; echo "usage: doctor.sh [--project-only] [--tool <claude|opencode|antigravity>] [dir]"; exit 2; }
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --project-only) PROJECT_ONLY=1 ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    -*) echo "FAIL usage: unknown option $arg"; exit 1 ;;
-    *) DIR="$arg" ;;
+    --tool)
+      [ "$#" -ge 2 ] || usage_error "--tool needs a value"
+      case "$2" in claude|opencode|antigravity) TOOL="$2" ;; *) usage_error "unknown tool '$2'" ;; esac
+      shift ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) usage_error "unknown option $1" ;;
+    *) DIR="$1" ;;
   esac
+  shift
 done
 
 FAILED=0
@@ -229,9 +238,9 @@ check_opencode() {
   fi
 }
 
-check_claude
-check_antigravity
-check_opencode
+for t in claude antigravity opencode; do
+  if [ -z "$TOOL" ] || [ "$TOOL" = "$t" ]; then "check_$t"; fi
+done
 
 for t in adb emulator; do
   p=$(command -v "$t" 2>/dev/null)

@@ -209,6 +209,38 @@ check_doctor_tool_absent() {
   if [ "$rc" = 0 ] && ! grep -q '^FAIL' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
 }
 
+check_doctor_stamp_match() {
+  local dir out rc
+  dir=$(mkinitfixture doctor_stamp_match)
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  if [ "$rc" = 0 ] && grep -q '^PASS rules_stamp_current' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+# fake CLIs: claude reports a correct pinned setup, agy fails; --tool claude must ignore agy
+check_doctor_tool_filter() {
+  local dir bin out rc
+  dir=$(mkinitfixture doctor_tool_filter); bin="$dir.bin"
+  rm -rf "$bin"; mkdir -p "$bin"
+  cat > "$bin/claude" <<'FAKE'
+#!/bin/bash
+echo '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.0.0","scope":"user","enabled":true}]'
+FAKE
+  printf '#!/bin/bash\nexit 3\n' > "$bin/agy"
+  chmod +x "$bin/claude" "$bin/agy"
+  out=$(AI_SDLC_CLAUDE_CLI="$bin/claude" AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
+    bash "$DOCTOR" --tool claude "$dir" 2>&1); rc=$?
+  if [ "$rc" != 0 ] || grep -q 'antigravity\|opencode' <<<"$out" \
+      || ! grep -q '^PASS superpowers_single_pinned: claude' <<<"$out"; then
+    fail "--tool claude rc=$rc"; echo "$out"; return
+  fi
+  # sanity: without --tool the broken agy is reported
+  AI_SDLC_CLAUDE_CLI="$bin/claude" AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
+    bash "$DOCTOR" "$dir" 2>&1 | grep -q '^FAIL superpowers_single_pinned: antigravity' \
+    || { fail "broken agy not reported without --tool"; return; }
+  bash "$DOCTOR" --tool bogus "$dir" >/dev/null 2>&1; rc=$?
+  if [ "$rc" = 2 ]; then pass; else fail "--tool bogus rc=$rc (want 2)"; fi
+}
+
 # ---- runner (keep last) ----
 ONLY=""
 if [ "${1:-}" = "--only" ]; then ONLY="${2:-}"; fi

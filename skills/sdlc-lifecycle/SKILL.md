@@ -19,8 +19,9 @@ Argument: `resume`, `init` or `doctor` → that mode. Anything else → `start`;
 
 ## Start checks (start and resume)
 
-1. **Doctor.** Run `bash <plugin>/scripts/doctor.sh` from the project. It checks that superpowers 7.0.2 is the only
-   superpowers in this tool, that ai-sdlc is installed, and that `.ai-sdlc/` is complete and its
+1. **Doctor.** Run `bash <plugin>/scripts/doctor.sh --tool <current tool>` from the project (`--tool` name per tool:
+   see `references/tool-notes.md`), so other installed tools cannot block this one. It checks that superpowers
+   7.0.2 is the only superpowers in this tool, that ai-sdlc is installed, and that `.ai-sdlc/` is complete and its
    `lifecycle-rules.md` stamp matches the plugin version.
    - `.ai-sdlc/` missing → offer `init` (this question is allowed; it comes before the design gate). Without
      `.ai-sdlc/` the lifecycle does not run.
@@ -74,7 +75,8 @@ from the plugin, and adds the ai-sdlc block to the project's `AGENTS.md`. `--upd
 
 ## doctor
 
-Run `bash <plugin>/scripts/doctor.sh` from the project (`--project-only` skips the per-tool checks). For every
+Run `bash <plugin>/scripts/doctor.sh` from the project: it checks every installed tool (`--tool <name>` checks only
+that tool, `--project-only` skips the per-tool checks). For every
 `FAIL` line, explain what it means and the fix (e.g. `ai_sdlc_files` → run `init`; `rules_stamp_current` →
 `init --update`; `superpowers_single_pinned` → reinstall with `<plugin>/scripts/install.sh` for that tool). Report
 `INFO` lines without treating them as failures. Change nothing unless the user asks.

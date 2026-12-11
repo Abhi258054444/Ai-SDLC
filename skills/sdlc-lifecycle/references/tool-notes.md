@@ -17,6 +17,16 @@ If the tool did not show where the skill came from:
 
 Never hardcode the path found here into project files; find it again in each session.
 
+## Doctor `--tool` name
+
+The start checks run `<plugin>/scripts/doctor.sh --tool <name>` with the name of the tool the lifecycle runs in:
+
+| Tool | `--tool` name |
+|---|---|
+| Claude Code | `claude` |
+| OpenCode | `opencode` |
+| Antigravity | `antigravity` |
+
 ## Skill names
 
 | Tool | How to invoke a skill |
