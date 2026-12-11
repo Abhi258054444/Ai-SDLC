@@ -436,6 +436,7 @@ mkinstallstubs() {
     cat > "$dir/bin/$c" <<STUB
 #!/bin/bash
 echo "$c \$*" >> "$dir/calls.log"
+echo "$c \$* @ \$(pwd -P)" >> "$dir/cwd.log"
 case "$c \$*" in
   "claude plugin list --json") cat "$dir/claude.json" ;;
   "claude plugin marketplace list --json") cat "$dir/claude-mkt.json" ;;
@@ -553,8 +554,8 @@ WANT
   pass
 }
 
-# everything already in place → only skip lines, no mutating call
-check_install_idempotent() {
+# everything already in place → exactly one skip line per step (10), no mutating call
+check_install_all_in_place() {
   local d out rc
   d=$(mkinstallstubs install_idempotent \
     '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.0.0","scope":"user","enabled":true}]' \
@@ -566,7 +567,7 @@ check_install_idempotent() {
   mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.0.0" v1.0.0
   out=$(run_install "$d" --yes all </dev/null 2>&1); rc=$?
   if [ "$rc" = 0 ] && ! grep -vE ' (list|marketplace list)( --json)?$' "$d/calls.log" | grep -q . \
-      && [ "$(grep -c '^skip ' <<<"$out")" -ge 9 ] && ! grep -q '^+ ' <<<"$out"; then pass
+      && [ "$(grep -c '^skip ' <<<"$out")" = 10 ] && ! grep -q '^+ ' <<<"$out"; then pass
   else fail "rc=$rc"; echo "$out"; cat "$d/calls.log"; fi
 }
 
@@ -579,6 +580,96 @@ check_install_vendor_wrong_sha() {
   if [ "$rc" = 1 ] && grep -qF 'is not a clone at v7.0.2 (22f0b463e7a5e579904dd6211a520321035526f7)' <<<"$out" \
       && ! grep -q 'agy plugin install' "$d/calls.log"; then pass
   else fail "rc=$rc"; echo "$out"; cat "$d/calls.log"; fi
+}
+
+# mutating calls (stub log minus the read-only list commands)
+mutating_calls() { grep -vE ' (list|marketplace list)( --json)?$' "$1/calls.log"; }
+
+# vendor_ready <stubdir>: both vendor clones present (no network), superpowers sha accepted
+vendor_ready() {
+  mkvendor "$1/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
+  git -C "$1/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$1/sp.sha"
+  mkvendor "$1/home/.ai-sdlc/vendor/ai-sdlc-1.0.0" v1.0.0
+}
+
+# Claude mutating commands run from $HOME, not from the project the user is in (else auto-detected scope
+# can write the project's settings and leave the user-scope official superpowers enabled)
+check_install_claude_cwd_home() {
+  local d proj home out rc bad
+  d=$(mkinstallstubs install_claude_cwd_home \
+    '[{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":true}]')
+  proj="$d/project"; mkdir -p "$proj"; git -C "$proj" init -q
+  home=$(cd "$d/home" && pwd -P)
+  out=$(cd "$proj" && run_install "$d" --yes claude </dev/null 2>&1); rc=$?
+  [ "$rc" = 0 ] || { fail "rc=$rc"; echo "$out"; return; }
+  grep -qxF "claude plugin disable superpowers@claude-plugins-official @ $home" "$d/cwd.log" \
+    || { fail "disable not run from \$HOME"; cat "$d/cwd.log"; return; }
+  bad=$(grep -vF " @ $home" "$d/cwd.log")
+  [ -z "$bad" ] && pass || { fail "calls not from \$HOME:"; echo "$bad"; }
+}
+
+# OpenCode: an obra/superpowers spec at another ref is replaced by the pinned one
+check_install_opencode_unpinned_obra() {
+  local d out rc want
+  d=$(mkinstallstubs install_opencode_unpinned_obra '[]' '[]' \
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v6.0.0\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0')")
+  out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
+  want=$(printf '%s\n' 'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v6.0.0' \
+    'opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2')
+  if [ "$rc" = 0 ] && [ "$(mutating_calls "$d")" = "$want" ]; then pass
+  else fail "rc=$rc"; echo "$out"; mutating_calls "$d"; fi
+}
+
+# OpenCode: a fork's superpowers spec is left alone and reported; the other tools still run
+check_install_opencode_fork() {
+  local d out rc
+  d=$(mkinstallstubs install_opencode_fork '[]' '[]' \
+    "$(printf 'plugins:\n  my-superpowers@git+https://example.com/x.git\n  superpowers@git+https://github.com/someone/superpowers.git\n')")
+  vendor_ready "$d"
+  out=$(run_install "$d" --yes all </dev/null 2>&1); rc=$?
+  [ "$rc" = 1 ] || { fail "rc=$rc"; echo "$out"; return; }
+  grep -qxF 'FAIL opencode: superpowers@git+https://github.com/someone/superpowers.git is installed; remove it yourself and rerun' <<<"$out" \
+    || { fail "no FAIL line for the fork"; echo "$out"; return; }
+  grep -qF 'my-superpowers' <<<"$out" && { fail "word boundary: my-superpowers matched"; echo "$out"; return; }
+  mutating_calls "$d" | grep -q '^opencode ' && { fail "opencode was changed"; mutating_calls "$d"; return; }
+  mutating_calls "$d" | grep -q '^claude plugin install ai-sdlc@ai-sdlc$' || { fail "claude not run"; return; }
+  mutating_calls "$d" | grep -q '^agy plugin install ' || { fail "antigravity not run"; return; }
+  pass
+}
+
+# Antigravity: a local superpowers at another version is left alone and reported
+check_install_agy_local_other_version() {
+  local d out rc
+  d=$(mkinstallstubs install_agy_local_other_version '[]' \
+    '[{"name":"superpowers","enabled":true,"version":"7.0.1","source":"local","path":"/somewhere/superpowers"}]')
+  vendor_ready "$d"
+  out=$(run_install "$d" --yes antigravity </dev/null 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -qxF 'FAIL antigravity: superpowers 7.0.1 from local is installed; remove it yourself and rerun' <<<"$out" \
+      && ! mutating_calls "$d" | grep -q .; then pass
+  else fail "rc=$rc"; echo "$out"; mutating_calls "$d"; fi
+}
+
+# Claude: another enabled superpowers (any scope, not the official one) → note and rc 1
+check_install_claude_other_superpowers() {
+  local d out rc
+  d=$(mkinstallstubs install_claude_other_superpowers \
+    '[{"id":"superpowers@someone-mkt","version":"7.0.0","scope":"project","enabled":true,"projectPath":"/p"}]')
+  out=$(run_install "$d" --yes claude </dev/null 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^note: superpowers@someone-mkt ' <<<"$out" \
+      && mutating_calls "$d" | grep -q '^claude plugin install superpowers@ai-sdlc$'; then pass
+  else fail "rc=$rc"; echo "$out"; fi
+}
+
+# Claude: superpowers@ai-sdlc at another version → FAIL with the update hint, never a silent skip
+check_install_claude_sp_wrong_version() {
+  local d out rc
+  d=$(mkinstallstubs install_claude_sp_wrong_version \
+    '[{"id":"superpowers@ai-sdlc","version":"7.0.1","scope":"user","enabled":true},{"id":"ai-sdlc@ai-sdlc","version":"1.0.0","scope":"user","enabled":true}]')
+  echo '[{"name":"ai-sdlc"}]' > "$d/claude-mkt.json"
+  out=$(run_install "$d" --yes claude </dev/null 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -qF 'run: claude plugin marketplace update ai-sdlc && claude plugin update superpowers@ai-sdlc' <<<"$out" \
+      && grep -q '^FAIL claude: superpowers@ai-sdlc 7.0.1' <<<"$out" && ! grep -q '^skip claude install superpowers' <<<"$out"
+  then pass; else fail "rc=$rc"; echo "$out"; fi
 }
 
 # ---- runner (keep last) ----

@@ -7,14 +7,18 @@
 #   --yes      do not ask; without it every change asks [y/N] on the terminal (no terminal: exit 2)
 #   all        claude, then opencode, then antigravity; a tool whose CLI is not found is skipped
 #
-# Steps (each one checks first and prints "skip <step>: already done" when it is in place):
+# Steps (each one checks first and prints "skip <step>: already done" when it is in place); tool commands run
+# from $HOME:
 #   claude       marketplace add Abhi258054444/Ai-SDLC; install ai-sdlc@ai-sdlc and superpowers@ai-sdlc
 #                (user scope); disable superpowers@claude-plugins-official (replaces the official
 #                superpowers for every project of this user)
 #   opencode     plugin add superpowers@git+...superpowers.git#v7.0.2 and ai-sdlc@git+...Ai-SDLC.git#v<version>
-#                (global config); other superpowers / ai-sdlc specs are removed first
-#   antigravity  clone superpowers v7.0.2 and ai-sdlc v<version> into ~/.ai-sdlc/vendor/, replace any other
-#                superpowers with the clone, install the ai-sdlc clone
+#                (global config); obra/superpowers at another ref and ai-sdlc at another version are removed first
+#   antigravity  clone superpowers v7.0.2 and ai-sdlc v<version> into ~/.ai-sdlc/vendor/, replace a marketplace
+#                superpowers with the clone, install the ai-sdlc clone (another ai-sdlc version is replaced)
+# Removed automatically: only the entries named above. Any other superpowers (forks, other marketplaces, a local
+# copy at another version, disabled duplicates) is reported as "FAIL <tool>: <entry> is installed; remove it
+# yourself and rerun" and that tool is left unchanged; in Claude Code another enabled superpowers is a "note:".
 # <version> is read from .claude-plugin/plugin.json. Afterwards `doctor.sh --tool <name>` should pass.
 # Exit: 0 done, 1 a step failed, was declined or a requested tool is missing, 2 usage error / no terminal.
 #
@@ -43,7 +47,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --yes|-y) YES=1 ;;
-    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     claude|opencode|antigravity|all) [ -z "$TARGET" ] || usage_error "only one tool"; TARGET="$1" ;;
     -*) usage_error "unknown option $1" ;;
     *) usage_error "unknown tool '$1'" ;;
@@ -66,11 +70,6 @@ if [ "$DRY_RUN" = 0 ] && [ "$YES" = 0 ] && [ ! -t 0 ]; then
   echo "error: stdin is not a terminal, so steps cannot be confirmed; rerun with --yes or --dry-run" >&2
   exit 2
 fi
-if [ "$DRY_RUN" = 0 ] && ! command -v node >/dev/null 2>&1; then
-  echo "error: node not found (needed to read the tools' plugin lists)" >&2
-  exit 1
-fi
-
 FAILED=0
 # find_cli <override-value> <name> [fallback-path]: prints the CLI path, or nothing when absent (as doctor.sh)
 find_cli() {
@@ -105,12 +104,20 @@ step() {
       *) echo "declined $name"; FAILED=1; return 1 ;;
     esac
   fi
-  if "$cli" "$@"; then return 0; fi
+  # from $HOME: a CLI that auto-detects scope from the working directory must not pick a project's settings
+  if (cd "$HOME" && "$cli" "$@"); then return 0; fi
   echo "FAIL $name: command exited non-zero"
   FAILED=1
   return 1
 }
 skip() { echo "skip $1: already done"; }
+# need_node <tool>: node reads the JSON plugin lists of Claude Code and Antigravity
+need_node() {
+  command -v node >/dev/null 2>&1 && return 0
+  echo "FAIL $1: node not found (needed to read the plugin list JSON)"; FAILED=1; return 1
+}
+# foreign <tool> <entry>: an install this script does not own; reported, never touched
+foreign() { echo "FAIL $1: $2 is installed; remove it yourself and rerun"; FAILED=1; }
 
 # ---- Claude Code ----
 install_claude() {
@@ -124,23 +131,28 @@ install_claude() {
       || { echo "FAIL claude: plugin marketplace list failed"; FAILED=1; return 1; }
     list=$(cd "$HOME" && "$cli" plugin list --json 2>/dev/null) \
       || { echo "FAIL claude: plugin list failed"; FAILED=1; return 1; }
-    # state lines: MKT yes|no; <id> absent|enabled|disabled (user scope); OFFICIAL enabled|other
+    need_node claude || return 1
+    # state lines: MKT yes|no; <id> absent|enabled|disabled|wrong <version> (user scope); OFFICIAL enabled|other;
+    # NOTE <text> for any other enabled superpowers (any scope; the user-scope official one is disabled below)
     state=$(node -e '
       const parse = s => { try { const j = JSON.parse(s); return Array.isArray(j) ? j : null; } catch (e) { return null; } };
-      const mkt = parse(process.argv[1]), list = parse(process.argv[2]);
+      const mkt = parse(process.argv[1]), list = parse(process.argv[2]), v = process.argv[3];
       if (!mkt || !list) { console.log("ERR"); process.exit(0); }
       console.log("MKT " + (mkt.some(m => m.name === "ai-sdlc") ? "yes" : "no"));
-      const id = p => p.id || p.name || "";
+      const id = p => p.id || p.name || "", scope = p => p.scope || "user";
+      const on = p => p.enabled === true || p.projectEnabled === true;
       for (const want of ["ai-sdlc@ai-sdlc", "superpowers@ai-sdlc"]) {
-        const p = list.find(p => id(p) === want && (p.scope || "user") === "user");
-        console.log(want + " " + (!p ? "absent" : p.enabled === true ? "enabled" : "disabled"));
+        const p = list.find(p => id(p) === want && scope(p) === "user");
+        if (p && want === "superpowers@ai-sdlc" && String(p.version) !== v) console.log(want + " wrong " + p.version);
+        else console.log(want + " " + (!p ? "absent" : p.enabled === true ? "enabled" : "disabled"));
       }
-      const off = list.find(p => id(p) === "superpowers@claude-plugins-official" && (p.scope || "user") === "user");
+      const isOfficialUser = p => id(p) === "superpowers@claude-plugins-official" && scope(p) === "user";
+      const off = list.find(isOfficialUser);
       console.log("OFFICIAL " + (off && off.enabled === true ? "enabled" : "other"));
-      for (const p of list) if (id(p).split("@")[0] === "superpowers" && id(p) !== "superpowers@ai-sdlc"
-          && p.scope && p.scope !== "user" && p.enabled === true)
-        console.log("NOTE " + id(p) + " is enabled at " + p.scope + " scope" + (p.projectPath ? " in " + p.projectPath : "") + "; disable it there");
-    ' "$mkt" "$list")
+      for (const p of list) if (id(p).split("@")[0] === "superpowers" && id(p) !== "superpowers@ai-sdlc" && !isOfficialUser(p) && on(p))
+        console.log("NOTE " + id(p) + " " + p.version + " is enabled at " + scope(p) + " scope"
+          + (p.projectPath ? " in " + p.projectPath : "") + "; disable it there (two superpowers would be active)");
+    ' "$mkt" "$list" "$SP_VERSION")
     [ "$state" != ERR ] || { echo "FAIL claude: plugin lists are not JSON lists"; FAILED=1; return 1; }
   else
     state=$'MKT no\nai-sdlc@ai-sdlc absent\nsuperpowers@ai-sdlc absent\nOFFICIAL enabled'
@@ -153,6 +165,8 @@ install_claude() {
   for p in ai-sdlc@ai-sdlc superpowers@ai-sdlc; do
     case "$(sed -n "s/^$p //p" <<<"$state")" in
       enabled) skip "claude install $p" ;;
+      wrong\ *) echo "FAIL claude: $p $(sed -n "s/^$p wrong //p" <<<"$state") is installed, not $SP_VERSION;" \
+        "run: claude plugin marketplace update ai-sdlc && claude plugin update $p"; FAILED=1 ;;
       disabled) step "claude enable $p" "enable $p at user scope" claude "$cli" plugin enable --scope user "$p" || return 1 ;;
       *) step "claude install $p" "install $p at user scope" claude "$cli" plugin install "$p" || return 1 ;;
     esac
@@ -164,7 +178,7 @@ install_claude() {
   else
     skip "claude disable official superpowers"
   fi
-  sed -n 's/^NOTE /note: /p' <<<"$state"
+  if grep -q '^NOTE ' <<<"$state"; then sed -n 's/^NOTE /note: /p' <<<"$state"; FAILED=1; fi
   return 0
 }
 
@@ -177,9 +191,21 @@ install_opencode() {
     [ -n "$cli" ] || { echo "OpenCode CLI not found"; return 2; }
     echo "(opencode = $cli)"
     list=$(cd "$HOME" && "$cli" plugin list 2>/dev/null) || { echo "FAIL opencode: plugin list failed"; FAILED=1; return 1; }
-    # other pins of the same plugins would leave two superpowers / two ai-sdlc active: remove them first
-    for spec in $(grep -oE '(superpowers|ai-sdlc)@[^[:space:]]+' <<<"$list" \
-        | grep -vxF -e "$SP_OPENCODE_SPEC" -e "$AI_OPENCODE_SPEC" | sort -u); do
+    # other specs of the same plugins would leave two superpowers / two ai-sdlc active. Removed here only:
+    # obra/superpowers at another ref, and ai-sdlc at another version; anything else is reported, not touched.
+    local specs remove="" bad=0
+    specs=$(grep -oE '(^|[^[:alnum:]_-])(superpowers|ai-sdlc)@[^[:space:]]+' <<<"$list" | sed -E 's/^[^sa]//' \
+      | grep -vxF -e "$SP_OPENCODE_SPEC" -e "$AI_OPENCODE_SPEC" | sort -u)
+    for spec in $specs; do
+      if [[ "$spec" =~ ^superpowers@git\+https://github\.com/obra/superpowers(\.git)?(#.*)?$ ]] \
+          || [[ "$spec" =~ ^ai-sdlc@git\+https://github\.com/Abhi258054444/Ai-SDLC(\.git)?(#.*)?$ ]]; then
+        remove="$remove $spec"
+      else
+        foreign opencode "$spec"; bad=1
+      fi
+    done
+    [ "$bad" = 0 ] || return 1
+    for spec in $remove; do
       step "opencode remove $spec" "remove $spec from the global OpenCode config (replaced by the pinned spec)" \
         opencode "$cli" plugin remove "$spec" || return 1
     done
@@ -224,31 +250,41 @@ install_antigravity() {
     cli=$(find_cli "${AI_SDLC_AGY_CLI:-}" agy)
     [ -n "$cli" ] || { echo "agy CLI not found"; return 2; }
     list=$(cd "$HOME" && "$cli" plugin list --json 2>/dev/null) || { echo "FAIL antigravity: plugin list failed"; FAILED=1; return 1; }
-    # SP pinned|other|absent (pinned = one enabled superpowers, version 7.0.2, local source — as doctor.sh);
-    # AI current|other|absent
+    need_node antigravity || return 1
+    # SP pinned|market|absent (pinned = one enabled superpowers, version 7.0.2, local source — as doctor.sh;
+    # market = only marketplace copies, which are replaced); AI current|other|absent; FOREIGN <entry> otherwise
     state=$(node -e '
       let list; try { list = JSON.parse(process.argv[1]); } catch (e) { list = null; }
       if (!Array.isArray(list)) { console.log("ERR"); process.exit(0); }
       const v = process.argv[2], av = process.argv[3], name = p => p.name || p.id || "";
       const isLocal = s => !s || s === "local" || s.startsWith("local") || s.includes("/");
+      const desc = p => name(p) + " " + p.version + " from " + (p.source || "local") + (p.enabled === false ? " (disabled)" : "");
       const sp = list.filter(p => name(p).split("@")[0] === "superpowers");
-      const on = sp.filter(p => p.enabled !== false);
-      console.log("SP " + (sp.length === 0 ? "absent"
-        : sp.length === 1 && on.length === 1 && String(on[0].version) === v && isLocal(on[0].source) ? "pinned" : "other"));
+      const pinned = sp.filter(p => p.enabled !== false && String(p.version) === v && isLocal(p.source));
+      const market = sp.filter(p => !isLocal(p.source));
+      const foreign = sp.filter(p => isLocal(p.source) && !pinned.includes(p));
+      if (pinned.length > 1) foreign.push(...pinned.slice(1));
+      for (const p of foreign) console.log("FOREIGN " + desc(p));
+      if (market.some(p => name(p) !== "superpowers")) for (const p of market) if (name(p) !== "superpowers") console.log("FOREIGN " + desc(p));
+      console.log("SP " + (sp.length === 0 ? "absent" : pinned.length && !market.length ? "pinned" : market.length && !pinned.length ? "market" : "mixed"));
       const ai = list.filter(p => name(p) === "ai-sdlc");
       console.log("AI " + (ai.length === 0 ? "absent"
         : ai.length === 1 && ai[0].enabled !== false && String(ai[0].version) === av ? "current" : "other"));
     ' "$list" "$SP_VERSION" "$AI_VERSION")
     [ "$state" != ERR ] || { echo "FAIL antigravity: plugin list is not a JSON list"; FAILED=1; return 1; }
+    if grep -q '^FOREIGN ' <<<"$state"; then
+      local e; while IFS= read -r e; do foreign antigravity "$e"; done < <(sed -n 's/^FOREIGN //p' <<<"$state")
+      return 1
+    fi
   else
-    state=$'SP other\nAI absent'
+    state=$'SP market\nAI absent'
   fi
-  if [ "$DRY_RUN" = 0 ] && [ ! -d "$VENDOR" ]; then mkdir -p "$VENDOR" || { FAILED=1; return 1; }; fi
   vendor_clone superpowers "$SP_GIT" "$SP_TAG" "$SP_VENDOR" "$SP_SHA" || return 1
   case "$(sed -n 's/^SP //p' <<<"$state")" in
     pinned) skip "agy install superpowers" ;;
-    other)
-      step "agy uninstall superpowers" "remove the installed superpowers (not the pinned $SP_VERSION clone)" \
+    market|mixed)
+      # mixed = pinned local copy plus a marketplace copy under the same name: uninstall, then reinstall the clone
+      step "agy uninstall superpowers" "remove the marketplace superpowers (replaced by the pinned $SP_VERSION clone)" \
         agy "$cli" plugin uninstall superpowers || return 1
       step "agy install superpowers" "install superpowers $SP_VERSION from $SP_VENDOR" \
         agy "$cli" plugin install "$SP_VENDOR" || return 1 ;;
