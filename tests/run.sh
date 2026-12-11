@@ -672,6 +672,25 @@ check_install_claude_sp_wrong_version() {
   then pass; else fail "rc=$rc"; echo "$out"; fi
 }
 
+# ---- docs ----
+check_docs_present() {
+  local r="$REPO/README.md" u="$REPO/UPGRADE.md" install_sec h w ok=1
+  [ -s "$r" ] || { fail "missing $r"; ok=0; }
+  [ -s "$u" ] || { fail "missing $u"; ok=0; }
+  [ "$ok" = 1 ] || return
+  for h in 'Install' 'Start a feature' 'Resume' 'Set up a project' 'New teammate' 'Where to change rules'; do
+    grep -qxF "## $h" "$r" || { fail "README.md missing section: ## $h"; ok=0; }
+  done
+  install_sec=$(awk '/^## Install$/{in_sec=1; next} /^## /{in_sec=0} in_sec{print}' "$r")
+  for w in 'Claude Code' 'OpenCode' 'Antigravity'; do
+    grep -qF -- "$w" <<<"$install_sec" || { fail "README.md Install section missing: $w"; ok=0; }
+  done
+  for w in 'v7.0.2' 'sha' 'marketplace.json' 'install.sh' 'lifecycle-rules.md' 'stamp' 'tag'; do
+    grep -qF -- "$w" "$u" || { fail "UPGRADE.md missing: $w"; ok=0; }
+  done
+  [ "$ok" = 1 ] && pass
+}
+
 # ---- runner (keep last) ----
 ONLY=""
 if [ "${1:-}" = "--only" ]; then ONLY="${2:-}"; fi
