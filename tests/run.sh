@@ -360,6 +360,65 @@ check_init_no_template() {
   then pass; else fail "--yes rc=$rc"; fi
 }
 
+# CLAUDE.md symlinked to AGENTS.md → no self-import appended
+check_init_claude_md_symlink() {
+  local dir out rc
+  dir=$(mkfixture init_claude_md_symlink)
+  printf '# Agents\n' > "$dir/AGENTS.md"
+  ln -s AGENTS.md "$dir/CLAUDE.md"
+  out=$(bash "$INIT" --template generic "$dir" </dev/null 2>&1); rc=$?
+  if [ "$rc" = 0 ] && [ -L "$dir/CLAUDE.md" ] && ! grep -q '@AGENTS.md' "$dir/AGENTS.md" \
+      && grep -q '^kept *CLAUDE.md' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; cat "$dir/AGENTS.md"; fi
+}
+
+# markers mentioned inside prose lines are not block boundaries; the real block is replaced, prose kept
+check_init_agents_md_prose_markers() {
+  local dir out rc n ok=1
+  dir=$(mkfixture init_agents_md_prose_markers)
+  cat > "$dir/AGENTS.md" <<'MD'
+A
+Docs: the block sits between <!-- ai-sdlc:start --> and <!-- ai-sdlc:end --> lines.
+USER TEXT
+  <!-- ai-sdlc:start -->
+old block text
+<!-- ai-sdlc:end -->  
+B mentions <!-- ai-sdlc:start --> once
+MD
+  out=$(bash "$INIT" --template generic "$dir" </dev/null 2>&1); rc=$?
+  [ "$rc" = 0 ] || { fail "rc=$rc"; echo "$out"; return; }
+  for w in A 'USER TEXT' 'B mentions <!-- ai-sdlc:start --> once' \
+           'Docs: the block sits between <!-- ai-sdlc:start --> and <!-- ai-sdlc:end --> lines.'; do
+    grep -qxF -- "$w" "$dir/AGENTS.md" || { fail "lost: $w"; ok=0; }
+  done
+  grep -qF 'old block text' "$dir/AGENTS.md" && { fail "old block not replaced"; ok=0; }
+  n=$(grep -cxF '<!-- ai-sdlc:start -->' "$dir/AGENTS.md")
+  [ "$n" = 1 ] || { fail "whole-line start markers: $n"; ok=0; }
+  grep -qF '.ai-sdlc/lifecycle-rules.md' "$dir/AGENTS.md" || { fail "no block text"; ok=0; }
+  [ "$ok" = 1 ] || { cat "$dir/AGENTS.md"; return; }
+  pass
+}
+
+# existing AGENTS.md without a block (only a prose mention) → block appended, earlier content kept
+check_init_agents_md_append() {
+  local dir rc
+  dir=$(mkfixture init_agents_md_append)
+  printf '# Team rules\nKeep this line.\nWe add <!-- ai-sdlc:start --> blocks via init.' > "$dir/AGENTS.md"
+  bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>&1; rc=$?
+  if [ "$rc" = 0 ] && [ "$(head -2 "$dir/AGENTS.md")" = "$(printf '# Team rules\nKeep this line.')" ] \
+      && grep -qxF 'We add <!-- ai-sdlc:start --> blocks via init.' "$dir/AGENTS.md" \
+      && [ "$(grep -cxF '<!-- ai-sdlc:start -->' "$dir/AGENTS.md")" = 1 ] \
+      && [ "$(tail -1 "$dir/AGENTS.md")" = '<!-- ai-sdlc:end -->' ]; then pass
+  else fail "rc=$rc"; cat "$dir/AGENTS.md"; fi
+}
+
+# --help prints the whole header, through the last line of the environment section
+check_init_help() {
+  local out
+  out=$(bash "$INIT" --help 2>&1) || { fail "rc=$?"; return; }
+  grep -qF 'a path that is not executable = emulator absent' <<<"$out" && grep -q '^Usage: init.sh' <<<"$out" \
+    && ! grep -q 'PLUGIN_DIR' <<<"$out" && pass || { fail; echo "$out" | tail -3; }
+}
+
 # ---- runner (keep last) ----
 ONLY=""
 if [ "${1:-}" = "--only" ]; then ONLY="${2:-}"; fi

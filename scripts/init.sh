@@ -51,7 +51,7 @@ while [ "$#" -gt 0 ]; do
       shift ;;
     --update) UPDATE=1 ;;
     --yes|-y) YES=1 ;;
-    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
     -*) usage_error "unknown option $1" ;;
     *) DIR="$1" ;;
   esac
@@ -207,6 +207,8 @@ else
 fi
 
 # ---- AGENTS.md block ----
+# markers count only as whole lines (surrounding whitespace allowed); a marker mentioned in prose is plain text
+AWK_TRIM='function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }'
 AGENTS="$PROJECT/AGENTS.md"
 BLOCK="$START_MARKER
 $BLOCK_TEXT
@@ -214,16 +216,16 @@ $END_MARKER"
 if [ ! -e "$AGENTS" ]; then
   printf '%s\n' "$BLOCK" > "$AGENTS" || die "cannot write AGENTS.md"
   echo "created   AGENTS.md (ai-sdlc block)"
-elif ! grep -qF -- "$START_MARKER" "$AGENTS"; then
+elif ! S="$START_MARKER" awk "$AWK_TRIM"' trim($0) == ENVIRON["S"] { found = 1; exit } END { exit !found }' "$AGENTS"; then
   { [ -s "$AGENTS" ] && [ -n "$(tail -c1 "$AGENTS")" ] && echo; [ -s "$AGENTS" ] && echo; printf '%s\n' "$BLOCK"; } >> "$AGENTS" \
     || die "cannot write AGENTS.md"
   echo "updated   AGENTS.md (ai-sdlc block appended)"
 else
   # replace the first block in place, drop any later duplicates; refuse an unterminated block
   tmp=$(mktemp "${TMPDIR:-/tmp}/ai-sdlc-agents.XXXXXX") || die "mktemp failed"
-  if ! BLOCK="$BLOCK" S="$START_MARKER" E="$END_MARKER" awk '
-      index($0, ENVIRON["S"]) { if (!done) { print ENVIRON["BLOCK"]; done = 1 } skip = 1; next }
-      skip && index($0, ENVIRON["E"]) { skip = 0; next }
+  if ! BLOCK="$BLOCK" S="$START_MARKER" E="$END_MARKER" awk "$AWK_TRIM"'
+      trim($0) == ENVIRON["S"] { if (!done) { print ENVIRON["BLOCK"]; done = 1 } skip = 1; next }
+      skip && trim($0) == ENVIRON["E"] { skip = 0; next }
       !skip { print }
       END { if (skip) exit 3 }' "$AGENTS" > "$tmp"; then
     rm -f "$tmp"
@@ -232,14 +234,16 @@ else
   if cmp -s "$tmp" "$AGENTS"; then
     rm -f "$tmp"; echo "unchanged AGENTS.md (ai-sdlc block)"
   else
-    cat "$tmp" > "$AGENTS" && rm -f "$tmp" || die "cannot write AGENTS.md"
+    cat "$tmp" > "$AGENTS" && rm -f "$tmp" || die "cannot write AGENTS.md; the new content is in $tmp"
     echo "updated   AGENTS.md (ai-sdlc block replaced)"
   fi
 fi
 
 # ---- CLAUDE.md import ----
 if [ "$UPDATE" = 0 ] && [ -f "$PROJECT/CLAUDE.md" ]; then
-  if grep -qE '^[[:space:]]*@AGENTS\.md[[:space:]]*$' "$PROJECT/CLAUDE.md"; then
+  if [ "$PROJECT/CLAUDE.md" -ef "$AGENTS" ]; then
+    echo "kept      CLAUDE.md (same file as AGENTS.md)"
+  elif grep -qE '^[[:space:]]*@AGENTS\.md[[:space:]]*$' "$PROJECT/CLAUDE.md"; then
     echo "kept      CLAUDE.md (already imports @AGENTS.md)"
   else
     { [ -s "$PROJECT/CLAUDE.md" ] && [ -n "$(tail -c1 "$PROJECT/CLAUDE.md")" ] && echo; echo; echo '@AGENTS.md'; } \
