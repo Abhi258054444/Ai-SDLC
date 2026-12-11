@@ -48,7 +48,7 @@ Disabling `superpowers@claude-plugins-official` ensures only the pinned `superpo
 
 ```bash
 opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2
-opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0
+opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.1.0
 ```
 
 ### Antigravity
@@ -60,8 +60,8 @@ git clone --branch v7.0.2 --depth 1 https://github.com/obra/superpowers.git "$HO
 agy plugin uninstall superpowers   # if a marketplace copy is installed
 agy plugin install "$HOME/.ai-sdlc/vendor/superpowers-7.0.2"
 
-git clone --branch v1.0.0 --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git "$HOME/.ai-sdlc/vendor/ai-sdlc-1.0.0"
-agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.0.0"
+git clone --branch v1.1.0 --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git "$HOME/.ai-sdlc/vendor/ai-sdlc-1.1.0"
+agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.1.0"
 ```
 
 ### Verify installation
@@ -126,6 +126,8 @@ If your team's repository already has `.ai-sdlc/` and `AGENTS.md` committed:
 4. **Optional Android tools:** `doctor.sh` reports `adb` and `emulator` as `INFO` lines. They are not required unless you are building or visually verifying Android tasks on devices/emulators.
 
 ## Where to change rules
+
+Use `sdlc-lifecycle learn [what was missed]` after fixing a missed check to generalize it, check for rule conflicts, and propose where to put it (asks before editing):
 
 - **For one project only** (coding conventions, Figma check rules, test/build commands, app profile): edit `<project>/.ai-sdlc/rules/*` or `<project>/.ai-sdlc/profile.md` and commit them in that project's repository.
 - **For all projects** (the 12 lifecycle rules, templates, `sdlc-lifecycle` or Android skills): edit this `Ai-SDLC` repository (`skills/sdlc-lifecycle/references/lifecycle-rules.md`, `templates/`, or `skills/`), release a new version (see [UPGRADE.md](UPGRADE.md)), and run `sdlc-lifecycle init --update` (or `bash <plugin>/scripts/init.sh --update`) in each project. Never edit `<project>/.ai-sdlc/lifecycle-rules.md` by hand — `init --update` overwrites it from the plugin.

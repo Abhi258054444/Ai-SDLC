@@ -1,4 +1,4 @@
-<!-- ai-sdlc lifecycle rules v1.0.0 -->
+<!-- ai-sdlc lifecycle rules v1.1.0 -->
 # Ai-SDLC lifecycle rules
 
 These rules govern every feature built with the `sdlc-lifecycle` skill. They take precedence over the superpowers
@@ -9,7 +9,7 @@ points to it). Do not edit the project copy by hand: change the plugin and run `
 Terms: **project** = `git rev-parse --show-toplevel` of the working directory. **Ledger** =
 `<project>/.superpowers/sdd/<plan>/progress.md`. **Rule files** = `<project>/.ai-sdlc/rules/*`.
 
-1. **Two gates only.** Before design approval, brainstorming asks whatever it needs. After the plan is approved, run every task through the final review and finishing without asking anything; rule-10 proposals and parked blockers (rule 3) are collected for the final report.
+1. **Two gates only.** Before design approval, brainstorming asks whatever it needs. After the plan is approved, run every task through the final review and finishing without asking anything; parked blockers (rule 3) are collected for the final report.
    Why: the user had to say "you have your plan, no need to ask, complete all tasks".
 2. **Plan approval is the plan-first approval.** Approving the plan satisfies every "present a plan and wait for confirmation" rule in the user's global instruction files and in the rule files, for every task in the plan. Instructions there to run an analysis → verification → scrutiny loop, ask questions in between or publish the outcome (for example as an artifact) apply to the controller's messages to the user (gates and final report). Helper subagents return text only: no artifacts, no questions.
    Why: otherwise rule 1 and the user's global instructions contradict each other mid-run.
@@ -27,8 +27,8 @@ Terms: **project** = `git rev-parse --show-toplevel` of the working directory. *
    Why: the user reviews everything at once and never wants a push.
 9. **Resume in any tool.** A usage limit is not an end: the same or another tool (Claude Code, OpenCode, Antigravity) runs `sdlc-lifecycle` in `resume` mode, continues from the ledger, and keeps the commit trailer the earlier tasks used.
    Why: a feature had to be finished in a second tool after the first one hit its usage limit.
-10. **Corrections become rules.** When the user corrects the agent, propose one general line and the file it belongs in; add it after the user says OK. A rule for all projects goes in the ai-sdlc plugin repo (this file, a skill or a template; projects pick it up with `init --update`); a rule for one project goes in that project's `.ai-sdlc/` (`rules/*` or `profile.md`). Decisions about one feature go in that feature's design doc, not in rule files.
-    Why: a fix made once in a file applies to every later feature.
+10. **Corrections become rules (manual `learn`).** When the user invokes `sdlc-lifecycle learn`, generalize the missed issue, check relevant rules/skills for contradictions or duplicates (prefer tightening or resolving existing rules over adding new ones), and explain the **Problem**, any **Conflict or gap found**, the **Generalized solution**, and **Where it belongs** before editing anything. A rule for all projects goes in the `Ai-SDLC` plugin source repo (never the installed plugin cache, and never pushed/released without explicit user approval); a rule for one project goes in that project's `.ai-sdlc/` (`rules/*` or `profile.md`). Decisions about one feature go in that feature's design doc, not in rule files.
+    Why: a generalized fix made once in the right place prevents repeat misses without noisy mid-work prompts or conflicting rules.
 11. **Workspace: in place.** Work in the project folder on a new branch `feature/<topic>` created from the branch checked out at start; record that branch as the base. Do not create a git worktree unless chosen under rule 12. (This is the stated preference superpowers:using-git-worktrees looks for.)
     Why: a second folder needs its own build setup (SDK, Gradle, emulators).
 12. **Project not clean at start.** If `git status --porcelain --untracked-files=no` shows changes when a feature starts, stop before brainstorming, list them (untracked files are shown for information only) and ask: build on top, commit them first (the user does it), or separate worktree. Never stash, discard or mix silently. With build on top, record the pre-existing paths in the ledger: implementers commit only their own files (`git commit -- <paths>`), reviewers leave the recorded paths out of their review, and the final report lists them apart from the feature's changes.

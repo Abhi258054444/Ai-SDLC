@@ -1,6 +1,6 @@
 ---
 name: sdlc-lifecycle
-description: Start, resume, set up or check a feature built with the Ai-SDLC lifecycle (superpowers brainstorming → writing-plans → subagent-driven-development → finishing, under 12 lifecycle rules). Use for "sdlc-lifecycle <feature request + Figma links>" to build a new feature, "sdlc-lifecycle resume" to continue one after a usage limit or a switch between Claude Code, OpenCode and Antigravity, "sdlc-lifecycle init" to set up a project, and "sdlc-lifecycle doctor" to check one.
+description: Start, resume, set up, check, or learn from a feature built with the Ai-SDLC lifecycle (superpowers brainstorming → writing-plans → subagent-driven-development → finishing, under 12 lifecycle rules). Use for "sdlc-lifecycle <feature request + Figma links>" to build a new feature, "sdlc-lifecycle resume" to continue one after a usage limit or a switch between Claude Code, OpenCode and Antigravity, "sdlc-lifecycle init" to set up a project, "sdlc-lifecycle doctor" to check one, and "sdlc-lifecycle learn [what was missed]" to turn a missed issue into a generalized, conflict-checked rule.
 ---
 
 # SDLC lifecycle
@@ -15,7 +15,7 @@ each tool, and how skill names, subagents and todo lists map per tool: `referenc
 `references/lifecycle-rules.md` (its source), written by `init`. The rules take precedence over the superpowers
 skills. Read the project copy before step 1; do not restate the rules, follow them. Rule numbers below refer to it.
 
-Argument: `resume`, `init` or `doctor` → that mode. Anything else → `start`; the argument is the feature request.
+Argument: `resume`, `init`, `doctor` or `learn` → that mode. Anything else → `start`; the argument is the feature request.
 
 ## Start checks (start and resume)
 
@@ -80,3 +80,20 @@ that tool, `--project-only` skips the per-tool checks). For every
 `FAIL` line, explain what it means and the fix (e.g. `ai_sdlc_files` → run `init`; `rules_stamp_current` →
 `init --update`; `superpowers_single_pinned` → reinstall with `<plugin>/scripts/install.sh` for that tool). Report
 `INFO` lines without treating them as failures. Change nothing unless the user asks.
+
+## learn
+
+Manual-only mode (never auto-triggered during normal fixes). Turns a specific issue the harness missed into a generalized, conflict-checked rule:
+
+1. **Identify the miss.** Use the argument passed to `learn` or the fix/correction just handled in this conversation. If neither gives enough context, ask in one short question what the harness missed; never guess.
+2. **Generalize and check for conflicts.** Read `.ai-sdlc/lifecycle-rules.md`, `AGENTS.md`, the matching `.ai-sdlc/rules/*` file + `.ai-sdlc/profile.md`, and any relevant `SKILL.md` for that step:
+   - Frame the fix for the general class of problems, not one screen or feature.
+   - Check whether an existing rule already covers it, whether two rules/skills contradict each other (or a brief omitted the rule), and whether the new rule would conflict with anything existing. Prefer resolving the conflict or tightening an existing rule over adding a duplicate.
+3. **Classify where it belongs.**
+   - **One feature only:** note it in that feature's design doc (no rule file change).
+   - **This project only:** `<project>/.ai-sdlc/` (`rules/*` or `profile.md`).
+   - **All projects (main plugin):** the `Ai-SDLC` git source repo (`lifecycle-rules.md`, a skill, or `templates/`). Never edit the installed plugin cache/vendor directory (`<plugin>` when installed as a cache).
+4. **Propose naturally and wait.** Present the **Problem**, any **Conflict or gap found** (when applicable), the **Generalized solution**, and **Where it belongs**, then ask the user before making any edits.
+5. **Apply only after confirmation.**
+   - *This project:* edit `.ai-sdlc/` directly.
+   - *Main plugin (`Ai-SDLC`):* if the working repo is `Ai-SDLC`, edit it locally and run `bash tests/run.sh`. If inside an app repo, ask for the local `Ai-SDLC` repo path (or output the ready-to-apply change if inaccessible) and ask whether to also add a `CP-`/`FC-`/`TE-` rule to the current app's `.ai-sdlc/rules/*` immediately (since `init --update` skips `.ai-sdlc/rules/*`). Never `git push` or cut a release unless the user explicitly asks to push/release (following `UPGRADE.md`).
