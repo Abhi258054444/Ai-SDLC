@@ -156,6 +156,7 @@ check_templates_complete() {
 }
 
 DOCTOR="$REPO/scripts/doctor.sh"
+INIT="$REPO/scripts/init.sh"
 
 # mkinitfixture <name> [stamp]: fixture with a complete .ai-sdlc/ (android templates + lifecycle-rules.md
 # whose stamp line is <stamp>, default the shipped one) and an AGENTS.md with the ai-sdlc marker
@@ -187,7 +188,13 @@ check_doctor_stale_stamp() {
 }
 
 check_doctor_from_subdir() {
-  skip "needs init (Task 5)"
+  local dir out rc root
+  dir=$(mkfixture doctor_from_subdir)
+  bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>&1 || { fail "init failed"; return; }
+  mkdir -p "$dir/src/main/deep"
+  root=$(cd "$dir" && pwd -P)
+  out=$(cd "$dir/src/main/deep" && bash "$DOCTOR" --project-only 2>&1); rc=$?
+  if [ "$rc" = 0 ] && grep -qxF "PASS git_repo: $root" <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
 }
 
 check_doctor_not_git() {
@@ -239,6 +246,118 @@ FAKE
     || { fail "broken agy not reported without --tool"; return; }
   bash "$DOCTOR" --tool bogus "$dir" >/dev/null 2>&1; rc=$?
   if [ "$rc" = 2 ]; then pass; else fail "--tool bogus rc=$rc (want 2)"; fi
+}
+
+# ---- init ----
+# mkandroidfixture <name>: git repo with settings.gradle and app/build.gradle (applicationId com.example.app,
+# flavors V1 and V2); a fake emulator CLI listing one phone and one tablet AVD is at <dir>.bin/emulator
+mkandroidfixture() {
+  local dir; dir=$(mkfixture "$1")
+  echo "include ':app'" > "$dir/settings.gradle"
+  mkdir -p "$dir/app"
+  cat > "$dir/app/build.gradle" <<'GRADLE'
+android {
+    defaultConfig {
+        applicationId "com.example.app"
+        applicationIdSuffix ".x"
+        minSdkVersion 21
+    }
+    flavorDimensions "version"
+    productFlavors {
+        V1 {
+            dimension "version"
+            applicationId "com.example.app"
+        }
+        V2 {
+            dimension "version"
+            applicationId 'com.example.app.two'
+        }
+    }
+}
+GRADLE
+  rm -rf "$dir.bin"; mkdir -p "$dir.bin"
+  printf '#!/bin/bash\n[ "$1" = -list-avds ] || exit 9\necho Test_Phone_API_34\necho Test_Tablet_API_34\n' > "$dir.bin/emulator"
+  chmod +x "$dir.bin/emulator"
+  echo "$dir"
+}
+
+check_init_android_fixture() {
+  local dir out rc te f ok=1
+  dir=$(mkandroidfixture init_android_fixture)
+  out=$(AI_SDLC_EMULATOR_CLI="$dir.bin/emulator" bash "$INIT" "$dir" </dev/null 2>&1); rc=$?
+  [ "$rc" = 0 ] || { fail "init rc=$rc"; echo "$out"; return; }
+  for f in "${TEMPLATE_FILES[@]}" lifecycle-rules.md; do
+    [ -s "$dir/.ai-sdlc/$f" ] || { fail "missing .ai-sdlc/$f"; ok=0; }
+  done
+  te="$dir/.ai-sdlc/rules/test-environment.md"
+  for w in 'com.example.app, com.example.app.two' 'assembleV1Debug' 'testV1DebugUnitTest' 'lintV1Debug' \
+           'Flavors V1, V2' 'Test_Phone_API_34' 'Test_Tablet_API_34' '# Test environment (init_android_fixture)'; do
+    grep -qF -- "$w" "$te" || { fail "test-environment lacks: $w"; ok=0; }
+  done
+  grep -qE '\{\{[A-Z_]+\}\}' "$dir/.ai-sdlc/"*.md "$dir/.ai-sdlc/rules/"*.md && { fail "placeholders left"; ok=0; }
+  grep -qF '<!-- ai-sdlc:start -->' "$dir/AGENTS.md" || { fail "no AGENTS.md block"; ok=0; }
+  grep -qF '.ai-sdlc/lifecycle-rules.md' "$dir/AGENTS.md" || { fail "block text"; ok=0; }
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1) || { fail "doctor rc=$?"; echo "$out"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
+# no emulator → AVD placeholders become TODO(user):
+check_init_no_emulator() {
+  local dir rc te
+  dir=$(mkandroidfixture init_no_emulator)
+  AI_SDLC_EMULATOR_CLI=/nonexistent bash "$INIT" "$dir" </dev/null >/dev/null 2>&1; rc=$?
+  te="$dir/.ai-sdlc/rules/test-environment.md"
+  if [ "$rc" = 0 ] && grep -qF 'TODO(user): phone AVD name' "$te" && grep -qF 'TODO(user): tablet AVD name' "$te"
+  then pass; else fail "rc=$rc"; grep -n 'TE-05' "$te"; fi
+}
+
+check_init_idempotent() {
+  local dir cp n ok=1
+  dir=$(mkandroidfixture init_idempotent)
+  AI_SDLC_EMULATOR_CLI=/nonexistent bash "$INIT" "$dir" </dev/null >/dev/null 2>&1 || { fail "first init"; return; }
+  cp="$dir/.ai-sdlc/rules/code-practices.md"
+  sed -i '' 's/\*\*CP-01\*\*/**CP-01** USER EDIT/' "$cp"
+  echo 'outer text after the block' >> "$dir/AGENTS.md"
+  AI_SDLC_EMULATOR_CLI=/nonexistent bash "$INIT" "$dir" </dev/null >/dev/null 2>&1 || { fail "second init"; return; }
+  grep -qF '**CP-01** USER EDIT' "$cp" || { fail "CP edit overwritten"; ok=0; }
+  n=$(grep -cF '<!-- ai-sdlc:start -->' "$dir/AGENTS.md")
+  [ "$n" = 1 ] || { fail "block count $n"; ok=0; }
+  grep -qxF 'outer text after the block' "$dir/AGENTS.md" || { fail "outer text lost"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
+check_init_update_refreshes_stamp() {
+  local dir out rc
+  dir=$(mkinitfixture init_update_refreshes_stamp v0.9.0)
+  rm "$dir/.ai-sdlc/profile.md"
+  bash "$INIT" --update "$dir" </dev/null >/dev/null 2>&1 || { fail "init --update rc=$?"; return; }
+  [ -e "$dir/.ai-sdlc/profile.md" ] && { fail "--update copied template files"; return; }
+  cp "$REPO/templates/android/.ai-sdlc/profile.md" "$dir/.ai-sdlc/profile.md"
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  if [ "$rc" = 0 ] && grep -q '^PASS rules_stamp_current' <<<"$out" \
+      && [ "$(grep -cF '<!-- ai-sdlc:start -->' "$dir/AGENTS.md")" = 1 ]; then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+check_init_claude_md_import() {
+  local dir n
+  dir=$(mkfixture init_claude_md_import)
+  printf '# Claude notes\nsome text' > "$dir/CLAUDE.md"
+  bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>&1 || { fail "first init"; return; }
+  bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>&1 || { fail "second init"; return; }
+  n=$(grep -cx '@AGENTS.md' "$dir/CLAUDE.md")
+  if [ "$n" = 1 ] && grep -qx 'some text' "$dir/CLAUDE.md"; then pass; else fail "@AGENTS.md lines: $n"; cat "$dir/CLAUDE.md"; fi
+}
+
+# template not decidable without a terminal → exit 2 naming --template; --yes → generic
+check_init_no_template() {
+  local dir out rc
+  dir=$(mkfixture init_no_template)
+  out=$(bash "$INIT" "$dir" </dev/null 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF -- '--template' <<<"$out" || { fail "rc=$rc"; echo "$out"; return; }
+  [ -e "$dir/.ai-sdlc" ] && { fail "wrote files before exiting"; return; }
+  bash "$INIT" --yes "$dir" </dev/null >/dev/null 2>&1; rc=$?
+  if [ "$rc" = 0 ] && cmp -s "$dir/.ai-sdlc/rules/code-practices.md" "$REPO/templates/generic/.ai-sdlc/rules/code-practices.md"
+  then pass; else fail "--yes rc=$rc"; fi
 }
 
 # ---- runner (keep last) ----

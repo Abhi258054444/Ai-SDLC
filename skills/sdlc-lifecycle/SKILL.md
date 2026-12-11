@@ -66,7 +66,7 @@ Argument: `resume`, `init` or `doctor` → that mode. Anything else → `start`;
 
 ## init
 
-Run `bash <plugin>/scripts/init.sh [--template android|generic] [--update]` from the project. It copies the
+Run `bash <plugin>/scripts/init.sh [--template android|generic] [--update] [--yes]` from the project. It copies the
 template's `.ai-sdlc/profile.md` and `.ai-sdlc/rules/*` where missing (never overwrites files the user edited),
 fills what it can read from the code and leaves the rest as `TODO(user):`, writes `.ai-sdlc/lifecycle-rules.md`
 from the plugin, and adds the ai-sdlc block to the project's `AGENTS.md`. `--update` refreshes only

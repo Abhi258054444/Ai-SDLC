@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# ai-sdlc init: sets a project up for the lifecycle.
+#
+# Usage: init.sh [--template android|generic] [--update] [--yes] [dir]
+#   dir         any folder inside the project (default: .); project = git rev-parse --show-toplevel
+#   --template  template set to copy into <project>/.ai-sdlc/. Without it: android when the project has
+#               settings.gradle* and app/build.gradle*; else asked on stdin when stdin is a terminal;
+#               else generic with --yes; else exit 2.
+#   --update    refresh only .ai-sdlc/lifecycle-rules.md and the AGENTS.md block (no template files)
+#   --yes       never ask; an undecided template becomes generic
+#
+# What it writes:
+#   .ai-sdlc/profile.md, .ai-sdlc/rules/*  copied from templates/<set>/ only where missing (never overwritten);
+#                                          placeholders in new files are filled from the project, the rest
+#                                          become "TODO(user): <what>"
+#   .ai-sdlc/lifecycle-rules.md            the plugin's version-stamped rules, always overwritten
+#   AGENTS.md                              the block between <!-- ai-sdlc:start --> / <!-- ai-sdlc:end -->
+#                                          (created, or replaced in place; other content is kept)
+#   CLAUDE.md                              "@AGENTS.md" appended if the file exists without that line
+# Prints one line per file: created | kept | updated | unchanged. Exit 1 on an error, 2 on a usage error.
+#
+# Android placeholders: {{APP_NAME}} project folder name; {{PACKAGES}} applicationId values in app/build.gradle*;
+# {{FLAVORS}} productFlavors names (first flavor → assemble<F>Debug, test<F>DebugUnitTest, lint<F>Debug);
+# {{PHONE_AVD}} / {{TABLET_AVD}} from `emulator -list-avds` (first name containing "Tablet" → tablet, first
+# other → phone). The emulator is only listed, never started.
+# Environment override:
+#   AI_SDLC_EMULATOR_CLI  emulator CLI (default: emulator on PATH, else $ANDROID_HOME/emulator/emulator,
+#                         $ANDROID_SDK_ROOT/emulator/emulator, $HOME/Library/Android/sdk/emulator/emulator);
+#                         a path that is not executable = emulator absent
+
+PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+RULES_SRC="$PLUGIN_DIR/skills/sdlc-lifecycle/references/lifecycle-rules.md"
+START_MARKER='<!-- ai-sdlc:start -->'
+END_MARKER='<!-- ai-sdlc:end -->'
+BLOCK_TEXT='Ai-SDLC lifecycle rules: follow `.ai-sdlc/lifecycle-rules.md` and the rule files in `.ai-sdlc/rules/`. They take precedence over skills. Start or resume features with the `sdlc-lifecycle` skill.'
+
+TEMPLATE=""
+UPDATE=0
+YES=0
+DIR="."
+usage_error() {
+  echo "init: $1" >&2
+  echo "usage: init.sh [--template android|generic] [--update] [--yes] [dir]" >&2
+  exit 2
+}
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --template)
+      [ "$#" -ge 2 ] || usage_error "--template needs a value"
+      case "$2" in android|generic) TEMPLATE="$2" ;; *) usage_error "unknown template '$2' (android or generic)" ;; esac
+      shift ;;
+    --update) UPDATE=1 ;;
+    --yes|-y) YES=1 ;;
+    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) usage_error "unknown option $1" ;;
+    *) DIR="$1" ;;
+  esac
+  shift
+done
+
+die() { echo "init: $1" >&2; exit 1; }
+
+PROJECT=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || PROJECT=""
+[ -n "$PROJECT" ] || die "$DIR is not inside a git repository"
+[ -s "$RULES_SRC" ] || die "plugin file missing: $RULES_SRC"
+AI="$PROJECT/.ai-sdlc"
+
+# ---- template choice (before anything is written) ----
+is_android() {
+  ls "$PROJECT"/settings.gradle* >/dev/null 2>&1 && ls "$PROJECT"/app/build.gradle* >/dev/null 2>&1
+}
+if [ "$UPDATE" = 0 ] && [ -z "$TEMPLATE" ]; then
+  if is_android; then
+    TEMPLATE=android
+  elif [ "$YES" = 1 ]; then
+    TEMPLATE=generic
+  elif [ -t 0 ]; then
+    printf 'Template for %s (android/generic): ' "$(basename "$PROJECT")" >&2
+    read -r answer
+    case "$answer" in android|generic) TEMPLATE="$answer" ;; *) usage_error "answer '$answer' is not android or generic" ;; esac
+  else
+    usage_error "cannot tell the template (no settings.gradle + app/build.gradle); pass --template android|generic (or --yes for generic)"
+  fi
+fi
+
+# ---- placeholder values (android) ----
+gradle_files() { ls "$PROJECT"/app/build.gradle "$PROJECT"/app/build.gradle.kts 2>/dev/null; }
+
+# applicationId "x" / applicationId = "x" / applicationId 'x' (not applicationIdSuffix); unique, in file order
+read_packages() {
+  local files; files=$(gradle_files)
+  [ -n "$files" ] || return 0
+  # shellcheck disable=SC2086
+  sed -E 's://.*$::' $files \
+    | grep -oE "applicationId[[:space:]]*=?[[:space:]]*[\"'][^\"']+[\"']" \
+    | sed -E "s/^applicationId[[:space:]]*=?[[:space:]]*[\"']([^\"']+)[\"']$/\1/" \
+    | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'
+}
+
+# names of the blocks directly inside productFlavors { } (Groovy `V1 {`, Kotlin `create("V1") {`)
+read_flavors() {
+  local files; files=$(gradle_files)
+  [ -n "$files" ] || return 0
+  # shellcheck disable=SC2086
+  awk '
+    { line = $0; sub(/\/\/.*/, "", line) }
+    !inpf && line ~ /productFlavors[[:space:]]*\{/ { inpf = 1; depth = 0 }
+    inpf {
+      if (depth == 1 && line ~ /^[[:space:]]*((create|register|maybeCreate)[[:space:]]*\()?["'"'"']?[A-Za-z_][A-Za-z0-9_]*["'"'"']?\)?[[:space:]]*\{/) {
+        name = line; sub(/\{.*/, "", name); sub(/(create|register|maybeCreate)[[:space:]]*\(/, "", name)
+        gsub(/["'"'"'() \t]/, "", name); print name
+      }
+      n = split(line, ch, "")
+      for (i = 1; i <= n; i++) {
+        if (ch[i] == "{") depth++
+        else if (ch[i] == "}") { depth--; if (depth == 0) { inpf = 0; break } }
+      }
+    }
+  ' $files | awk '!seen[$0]++'
+}
+
+has_flavors_block() {
+  local files; files=$(gradle_files)
+  # shellcheck disable=SC2086
+  [ -n "$files" ] && grep -q 'productFlavors' $files
+}
+
+find_emulator() {
+  if [ -n "${AI_SDLC_EMULATOR_CLI:-}" ]; then
+    [ -x "$AI_SDLC_EMULATOR_CLI" ] && echo "$AI_SDLC_EMULATOR_CLI"
+    return 0
+  fi
+  local p; p=$(command -v emulator 2>/dev/null)
+  if [ -n "$p" ]; then echo "$p"; return 0; fi
+  for p in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Library/Android/sdk"; do
+    [ -n "$p" ] && [ -x "$p/emulator/emulator" ] && { echo "$p/emulator/emulator"; return 0; }
+  done
+  return 0
+}
+
+fill_values() {
+  V_APP_NAME=$(basename "$PROJECT")
+  V_PACKAGES=$(read_packages)
+  [ -n "$V_PACKAGES" ] || V_PACKAGES="TODO(user): applicationId values (app/build.gradle)"
+
+  local flavors first cap
+  flavors=$(read_flavors)
+  if [ -n "$flavors" ]; then
+    V_FLAVORS=$(paste -sd, - <<<"$flavors" | sed 's/,/, /g')
+    first=$(head -1 <<<"$flavors")
+    cap="$(printf %s "${first:0:1}" | tr '[:lower:]' '[:upper:]')${first:1}"
+    V_ASSEMBLE_TASK="assemble${cap}Debug"; V_UNIT_TEST_TASK="test${cap}DebugUnitTest"; V_LINT_TASK="lint${cap}Debug"
+  elif [ -n "$(gradle_files)" ] && ! has_flavors_block; then
+    V_FLAVORS="none (no productFlavors)"
+    V_ASSEMBLE_TASK="assembleDebug"; V_UNIT_TEST_TASK="testDebugUnitTest"; V_LINT_TASK="lintDebug"
+  else
+    V_FLAVORS="TODO(user): product flavors"
+    V_ASSEMBLE_TASK="TODO(user): assemble task"; V_UNIT_TEST_TASK="TODO(user): unit test task"
+    V_LINT_TASK="TODO(user): lint task"
+  fi
+
+  V_PHONE_AVD=""; V_TABLET_AVD=""
+  local emu avds
+  emu=$(find_emulator)
+  if [ -n "$emu" ]; then
+    avds=$("$emu" -list-avds 2>/dev/null | grep -E '^[A-Za-z0-9._-]+$')
+    V_TABLET_AVD=$(grep -F 'Tablet' <<<"$avds" | head -1)
+    V_PHONE_AVD=$(grep -vF 'Tablet' <<<"$avds" | head -1)
+  fi
+  [ -n "$V_PHONE_AVD" ] || V_PHONE_AVD="TODO(user): phone AVD name"
+  [ -n "$V_TABLET_AVD" ] || V_TABLET_AVD="TODO(user): tablet AVD name"
+  export V_APP_NAME V_PACKAGES V_FLAVORS V_ASSEMBLE_TASK V_UNIT_TEST_TASK V_LINT_TASK V_PHONE_AVD V_TABLET_AVD
+}
+
+fill_file() {
+  perl -pi -e 's/\{\{(APP_NAME|PACKAGES|FLAVORS|ASSEMBLE_TASK|UNIT_TEST_TASK|LINT_TASK|PHONE_AVD|TABLET_AVD)\}\}/$ENV{"V_$1"}/g' "$1"
+}
+
+# ---- template files (only where missing) ----
+if [ "$UPDATE" = 0 ]; then
+  SRC="$PLUGIN_DIR/templates/$TEMPLATE/.ai-sdlc"
+  [ -d "$SRC" ] || die "template missing: $SRC"
+  [ "$TEMPLATE" = android ] && fill_values
+  while IFS= read -r rel; do
+    rel="${rel#./}"
+    if [ -e "$AI/$rel" ]; then
+      echo "kept      .ai-sdlc/$rel (already present)"
+    else
+      mkdir -p "$(dirname "$AI/$rel")" || die "cannot create $(dirname "$AI/$rel")"
+      cp "$SRC/$rel" "$AI/$rel" || die "cannot write .ai-sdlc/$rel"
+      [ "$TEMPLATE" = android ] && fill_file "$AI/$rel"
+      echo "created   .ai-sdlc/$rel ($TEMPLATE template)"
+    fi
+  done < <(cd "$SRC" && find . -type f | sort)
+fi
+
+# ---- lifecycle-rules.md (always the plugin's copy) ----
+mkdir -p "$AI" || die "cannot create $AI"
+if [ ! -e "$AI/lifecycle-rules.md" ]; then
+  cp "$RULES_SRC" "$AI/lifecycle-rules.md" || die "cannot write .ai-sdlc/lifecycle-rules.md"
+  echo "created   .ai-sdlc/lifecycle-rules.md ($(head -1 "$RULES_SRC"))"
+elif cmp -s "$RULES_SRC" "$AI/lifecycle-rules.md"; then
+  echo "unchanged .ai-sdlc/lifecycle-rules.md"
+else
+  cp "$RULES_SRC" "$AI/lifecycle-rules.md" || die "cannot write .ai-sdlc/lifecycle-rules.md"
+  echo "updated   .ai-sdlc/lifecycle-rules.md ($(head -1 "$RULES_SRC"))"
+fi
+
+# ---- AGENTS.md block ----
+AGENTS="$PROJECT/AGENTS.md"
+BLOCK="$START_MARKER
+$BLOCK_TEXT
+$END_MARKER"
+if [ ! -e "$AGENTS" ]; then
+  printf '%s\n' "$BLOCK" > "$AGENTS" || die "cannot write AGENTS.md"
+  echo "created   AGENTS.md (ai-sdlc block)"
+elif ! grep -qF -- "$START_MARKER" "$AGENTS"; then
+  { [ -s "$AGENTS" ] && [ -n "$(tail -c1 "$AGENTS")" ] && echo; [ -s "$AGENTS" ] && echo; printf '%s\n' "$BLOCK"; } >> "$AGENTS" \
+    || die "cannot write AGENTS.md"
+  echo "updated   AGENTS.md (ai-sdlc block appended)"
+else
+  # replace the first block in place, drop any later duplicates; refuse an unterminated block
+  tmp=$(mktemp "${TMPDIR:-/tmp}/ai-sdlc-agents.XXXXXX") || die "mktemp failed"
+  if ! BLOCK="$BLOCK" S="$START_MARKER" E="$END_MARKER" awk '
+      index($0, ENVIRON["S"]) { if (!done) { print ENVIRON["BLOCK"]; done = 1 } skip = 1; next }
+      skip && index($0, ENVIRON["E"]) { skip = 0; next }
+      !skip { print }
+      END { if (skip) exit 3 }' "$AGENTS" > "$tmp"; then
+    rm -f "$tmp"
+    die "AGENTS.md has $START_MARKER without $END_MARKER after it; fix it by hand and re-run"
+  fi
+  if cmp -s "$tmp" "$AGENTS"; then
+    rm -f "$tmp"; echo "unchanged AGENTS.md (ai-sdlc block)"
+  else
+    cat "$tmp" > "$AGENTS" && rm -f "$tmp" || die "cannot write AGENTS.md"
+    echo "updated   AGENTS.md (ai-sdlc block replaced)"
+  fi
+fi
+
+# ---- CLAUDE.md import ----
+if [ "$UPDATE" = 0 ] && [ -f "$PROJECT/CLAUDE.md" ]; then
+  if grep -qE '^[[:space:]]*@AGENTS\.md[[:space:]]*$' "$PROJECT/CLAUDE.md"; then
+    echo "kept      CLAUDE.md (already imports @AGENTS.md)"
+  else
+    { [ -s "$PROJECT/CLAUDE.md" ] && [ -n "$(tail -c1 "$PROJECT/CLAUDE.md")" ] && echo; echo; echo '@AGENTS.md'; } \
+      >> "$PROJECT/CLAUDE.md" || die "cannot write CLAUDE.md"
+    echo "updated   CLAUDE.md (@AGENTS.md appended)"
+  fi
+fi
+
+# ---- open items ----
+todo=$(grep -rnF 'TODO(user):' "$AI" 2>/dev/null)
+if [ -n "$todo" ]; then
+  echo "TODO(user): $(wc -l <<<"$todo" | tr -d ' ') line(s) to fill in:"
+  sed "s|^$AI/|  .ai-sdlc/|" <<<"$todo"
+fi
+exit 0
