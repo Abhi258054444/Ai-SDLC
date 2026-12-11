@@ -22,7 +22,7 @@ Edit this file when a review or a correction shows a missing rule: one testable 
 - **CP-09** Every new screen applies system-bar and IME insets the way the project does (see the app profile).
 - **CP-10** Text uses the project's own `@font/*` families and weights from Figma; no substitutes.
 - **CP-11** Icons and images are project drawables exported from Figma; no `@android:drawable/*` and no remote Figma URLs.
-- **CP-12** Tap targets that start work or navigate have a double-tap guard.
+- **CP-12** Tap targets that start async/API work, submit, or navigate/finish screens (`startActivity`, `finish`, API calls) have a double-tap guard; never apply a cooldown guard to in-screen controls (`ViewPager`/`ViewPager2` paging, tab switches, chip/option toggles).
 - **CP-13** Back handling follows the project's `OnBackPressedCallback` pattern.
 
 ## Network, images, lifecycle
@@ -71,7 +71,8 @@ Edit this file when a review or a correction shows a missing rule: one testable 
   // ❌ bundle.putBoolean(com.core.constants.Extras.EXTRA_IS_FROM_SETTINGS, true);
   // ✅ bundle.putBoolean(Extras.EXTRA_IS_FROM_SETTINGS, true);
   ```
+- **CP-24** When a screen has a scrollable body and a floating/pinned rounded CTA with horizontal margins, constrain the scroll container to the parent bottom (behind the CTA) with bottom scroll clearance (padding/space ≥ CTA height + margin), never `Bottom_toTopOf` the CTA (which clips the side margins opaque).
 
 ## Reviewer output
-One line per rule, CP-01…CP-23:
+One line per rule, CP-01…CP-24:
 `CP-nn PASS|FAIL|N/A <file:line or reason>`

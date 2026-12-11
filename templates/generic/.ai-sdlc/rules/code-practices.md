@@ -21,7 +21,7 @@ Edit this file when a review or a correction shows a missing rule: one testable 
 - **CP-09** Every new screen applies safe-area, system-bar and keyboard insets the way the project does (see the profile).
 - **CP-10** Text uses the project's own font families and weights from Figma; no substitutes.
 - **CP-11** Icons and images are project assets exported from Figma; no platform stock icons and no remote Figma URLs.
-- **CP-12** Controls that start work, submit or navigate have a double-tap/double-submit guard.
+- **CP-12** Controls that start async/API work, submit, or navigate/close screens have a double-tap/double-submit guard; never apply a cooldown guard to in-screen controls (carousel/pager steps, tab switches, chip/option toggles).
 - **CP-13** Back/navigation handling follows the project's pattern.
 
 ## Network, images, lifecycle
@@ -49,7 +49,8 @@ Edit this file when a review or a correction shows a missing rule: one testable 
   ```
 - **CP-22** Type-driven screens come from one enum/registry file: one entry per type, one accessor per property (title, description, icon, …), each with a mandatory default (`""` for text, `0`/empty for numbers and resource ids). Unknown resources use the default and are flagged in the report, never invented; no entries that were not requested. Screens call only the accessors, with no hardcoded strings or resource ids, so adding a type changes only that file.
 - **CP-23** Every key used to pass data between screens/components (navigation arguments, route/query params, message or storage keys) is a named constant from the project's keys file (see the profile), imported, never a string literal; a missing key is first added to that file.
+- **CP-24** When a screen has a scrollable body and a floating/pinned rounded CTA with side margins, let the scroll container extend behind the CTA to the bottom of the viewport with bottom scroll clearance (at least the CTA height plus margin), rather than clipping the scroll region above the CTA.
 
 ## Reviewer output
-One line per rule, CP-01…CP-23:
+One line per rule, CP-01…CP-24:
 `CP-nn PASS|FAIL|N/A <file:line or reason>`

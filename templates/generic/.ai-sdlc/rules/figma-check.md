@@ -6,7 +6,7 @@ Edit this file when a mismatch slips through: add the check that would have caug
 ## Capture
 - **FC-01** Export each Figma frame the task touches (a Figma screenshot tool, or the board PNG) as `<screen>-figma.png`.
 - **FC-02** Screenshot the same screen on **each device or viewport** `.ai-sdlc/rules/test-environment.md` names (TE-05, e.g. phone and tablet, or mobile and desktop width) as `<screen>-app-<device>.png`.
-- **FC-03** Capture every **state** Figma shows: empty, filled, selected, keyboard open, loading, error. One image set per state.
+- **FC-03** Capture every **state** Figma shows: empty, filled, selected, keyboard open (with multi-line/overflow content whenever a scrollable body sits behind a floating CTA), loading, error. One image set per state.
 - **FC-04** Use real test content that matches Figma's sample (same text length, same image ratio) where possible.
 - **FC-05** Store everything in `docs/superpowers/visual-checks/task-N/` with a `README.md` holding the table below.
 
