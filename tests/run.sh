@@ -61,7 +61,7 @@ check_only_unknown_fails() {
   if bash "$REPO/tests/run.sh" --only nope >/dev/null 2>&1; then fail "unknown --only exited 0"; else pass; fi
 }
 
-LEAK_PATTERN='/Users/|obmac|Ai_Native_Dev|logowiz|LogoWiz|com\.bg\.logomaker|com\.nra\.logomaker|Medium_Phone|Medium_Tablet|5xuhj0ry|harness/|ob-harness'
+LEAK_PATTERN='/Users/|obmac|Ai_Native_Dev|logowiz|LogoWiz|com\.bg\.logomaker|com\.nra\.logomaker|Medium_Phone|Medium_Tablet|5xuhj0ry|harness/|ob-harness|BusinessCardContentProvider|FakeLogoRepository|isPurchasedAdFree|Logo Maker|Logo%sMaker|Summer Sale|llSheetGenerate|Logo Generator|ic_tool_generate|is_come_from_brand_kit|IS_COME_FROM_BRAND_KIT|User Coding Rule'
 
 check_leak_check() {
   local hits
@@ -248,6 +248,100 @@ FAKE
   if [ "$rc" = 2 ]; then pass; else fail "--tool bogus rc=$rc (want 2)"; fi
 }
 
+# doctor: OpenCode rejects prefix-matched tags (#v7.0.20, #v1.0.0-rc1), accepts my-superpowers@ boundary and
+# delimited specs, and fails on duplicate/wrong ai-sdlc@ specs
+check_doctor_opencode_edge_cases() {
+  local dir bin out rc
+  dir=$(mkinitfixture doctor_opencode_edge_cases); bin="$dir.bin"
+  rm -rf "$bin"; mkdir -p "$bin"
+  chmod +x "$bin" 2>/dev/null || true
+
+  # 1. prefix/substring false match (#v7.0.20 and #v1.0.0-rc1)
+  cat > "$bin/opencode" <<'FAKE'
+#!/bin/bash
+printf '%s\n' \
+  'superpowers@git+https://github.com/obra/superpowers.git#v7.0.20' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0-rc1'
+FAKE
+  chmod +x "$bin/opencode"
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
+    bash "$DOCTOR" --tool opencode "$dir" 2>&1); rc=$?
+  if [ "$rc" != 1 ] || ! grep -q '^FAIL superpowers_single_pinned: opencode:' <<<"$out" \
+      || ! grep -q '^FAIL ai_sdlc_installed: opencode:' <<<"$out"; then
+    fail "prefix tags should fail (rc=$rc)"; echo "$out"; return
+  fi
+
+  # 2. word boundary (my-superpowers@ ignored) and trailing delimiters (quotes/commas/parens)
+  cat > "$bin/opencode" <<'FAKE'
+#!/bin/bash
+printf '%s\n' \
+  '("my-superpowers@git+https://example.com/x.git", "superpowers@git+https://github.com/obra/superpowers.git#v7.0.2", "ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0")'
+FAKE
+  chmod +x "$bin/opencode"
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
+    bash "$DOCTOR" --tool opencode "$dir" 2>&1); rc=$?
+  if [ "$rc" != 0 ] || ! grep -q '^PASS superpowers_single_pinned: opencode:' <<<"$out" \
+      || ! grep -q '^PASS ai_sdlc_installed: opencode:' <<<"$out"; then
+    fail "boundary/delimited valid list failed (rc=$rc)"; echo "$out"; return
+  fi
+
+  # 3. extra wrong-version ai-sdlc@ spec alongside valid one
+  cat > "$bin/opencode" <<'FAKE'
+#!/bin/bash
+printf '%s\n' \
+  'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v0.9.0'
+FAKE
+  chmod +x "$bin/opencode"
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
+    bash "$DOCTOR" --tool opencode "$dir" 2>&1); rc=$?
+  if [ "$rc" != 1 ] || ! grep -q '^FAIL ai_sdlc_installed: opencode:' <<<"$out"; then
+    fail "extra ai-sdlc spec should fail (rc=$rc)"; echo "$out"; return
+  fi
+
+  # 4. duplicate identical ai-sdlc@ spec
+  cat > "$bin/opencode" <<'FAKE'
+#!/bin/bash
+printf '%s\n' \
+  'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0'
+FAKE
+  chmod +x "$bin/opencode"
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
+    bash "$DOCTOR" --tool opencode "$dir" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL ai_sdlc_installed: opencode:' <<<"$out"; then pass
+  else fail "duplicate ai-sdlc spec should fail (rc=$rc)"; echo "$out"; fi
+}
+
+# doctor: Claude & Antigravity check ai-sdlc version parity against plugin.json
+check_doctor_ai_sdlc_version_mismatch() {
+  local dir bin out rc
+  dir=$(mkinitfixture doctor_ai_sdlc_version_mismatch); bin="$dir.bin"
+  rm -rf "$bin"; mkdir -p "$bin"
+  cat > "$bin/claude" <<'FAKE'
+#!/bin/bash
+echo '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"ai-sdlc@ai-sdlc","version":"0.9.0","scope":"user","enabled":true}]'
+FAKE
+  cat > "$bin/agy" <<'FAKE'
+#!/bin/bash
+echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"local"},{"name":"ai-sdlc","enabled":true,"version":"0.9.0","source":"local"}]'
+FAKE
+  chmod +x "$bin/claude" "$bin/agy"
+
+  out=$(AI_SDLC_CLAUDE_CLI="$bin/claude" AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI=/nonexistent \
+    bash "$DOCTOR" --tool claude "$dir" 2>&1); rc=$?
+  if [ "$rc" != 1 ] || ! grep -q '^FAIL ai_sdlc_installed: claude:' <<<"$out"; then
+    fail "claude ai-sdlc version mismatch should fail (rc=$rc)"; echo "$out"; return
+  fi
+
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
+    bash "$DOCTOR" --tool antigravity "$dir" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL ai_sdlc_installed: antigravity:' <<<"$out"; then pass
+  else fail "antigravity ai-sdlc version mismatch should fail (rc=$rc)"; echo "$out"; fi
+}
+
 # ---- init ----
 # mkandroidfixture <name>: git repo with settings.gradle and app/build.gradle (applicationId com.example.app,
 # flavors V1 and V2); a fake emulator CLI listing one phone and one tablet AVD is at <dir>.bin/emulator
@@ -298,6 +392,23 @@ check_init_android_fixture() {
   grep -qF '<!-- ai-sdlc:start -->' "$dir/AGENTS.md" || { fail "no AGENTS.md block"; ok=0; }
   grep -qF '.ai-sdlc/lifecycle-rules.md' "$dir/AGENTS.md" || { fail "block text"; ok=0; }
   out=$(bash "$DOCTOR" --project-only "$dir" 2>&1) || { fail "doctor rc=$?"; echo "$out"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
+# Android repo whose directory path contains spaces still detects applicationId and productFlavors
+check_init_android_path_with_spaces() {
+  local dir out rc te ok=1
+  dir=$(mkandroidfixture "init android spaces")
+  out=$(AI_SDLC_EMULATOR_CLI="$dir.bin/emulator" bash "$INIT" "$dir" </dev/null 2>&1); rc=$?
+  [ "$rc" = 0 ] || { fail "init rc=$rc"; echo "$out"; return; }
+  te="$dir/.ai-sdlc/rules/test-environment.md"
+  for w in 'com.example.app, com.example.app.two' 'assembleV1Debug' 'testV1DebugUnitTest' 'lintV1Debug' \
+           'Flavors V1, V2' '# Test environment (init android spaces)'; do
+    grep -qF -- "$w" "$te" || { fail "test-environment lacks: $w"; ok=0; }
+  done
+  grep -qF 'TODO(user): applicationId' "$te" && { fail "applicationId fell back to TODO(user)"; ok=0; }
+  grep -qF 'TODO(user): product flavors' "$te" && { fail "flavors fell back to TODO(user)"; ok=0; }
+  [ "$ok" = 1 ] || cat "$te"
   [ "$ok" = 1 ] && pass
 }
 
@@ -620,6 +731,31 @@ check_install_opencode_unpinned_obra() {
   else fail "rc=$rc"; echo "$out"; mutating_calls "$d"; fi
 }
 
+# OpenCode: removing #v7.0.20 / #v1.0.0-rc1 / #v7.0.2-rc1 must NOT skip adding the pinned #v7.0.2 / #v1.0.0
+check_install_opencode_prefix_tag() {
+  local d out rc want
+  d=$(mkinstallstubs install_opencode_prefix_tag '[]' '[]' \
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.20\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0-rc1')")
+  out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
+  want=$(printf '%s\n' \
+    'opencode plugin remove ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0-rc1' \
+    'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v7.0.20' \
+    'opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
+    'opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0')
+  if [ "$rc" != 0 ] || [ "$(mutating_calls "$d")" != "$want" ]; then
+    fail "#v7.0.20/#v1.0.0-rc1 rc=$rc"; echo "$out"; mutating_calls "$d"; return
+  fi
+
+  d=$(mkinstallstubs install_opencode_prefix_tag_rc '[]' '[]' \
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2-rc1\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.0.0')")
+  out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
+  want=$(printf '%s\n' \
+    'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v7.0.2-rc1' \
+    'opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2')
+  if [ "$rc" = 0 ] && [ "$(mutating_calls "$d")" = "$want" ]; then pass
+  else fail "#v7.0.2-rc1 rc=$rc"; echo "$out"; mutating_calls "$d"; fi
+}
+
 # OpenCode: a fork's superpowers spec is left alone and reported; the other tools still run
 check_install_opencode_fork() {
   local d out rc
@@ -672,6 +808,19 @@ check_install_claude_sp_wrong_version() {
   then pass; else fail "rc=$rc"; echo "$out"; fi
 }
 
+# Claude: ai-sdlc@ai-sdlc at another version → FAIL with the update hint, never a silent skip
+check_install_claude_ai_wrong_version() {
+  local d out rc
+  d=$(mkinstallstubs install_claude_ai_wrong_version \
+    '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"ai-sdlc@ai-sdlc","version":"0.9.0","scope":"user","enabled":true}]')
+  echo '[{"name":"ai-sdlc"}]' > "$d/claude-mkt.json"
+  out=$(run_install "$d" --yes claude </dev/null 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -qF 'run: claude plugin marketplace update ai-sdlc && claude plugin update ai-sdlc@ai-sdlc' <<<"$out" \
+      && grep -q '^FAIL claude: ai-sdlc@ai-sdlc 0.9.0 is installed, not 1.0.0;' <<<"$out" \
+      && ! grep -q '^skip claude install ai-sdlc' <<<"$out"
+  then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
 # ---- docs ----
 check_docs_present() {
   local r="$REPO/README.md" u="$REPO/UPGRADE.md" install_sec h w ok=1
@@ -688,6 +837,7 @@ check_docs_present() {
   for w in 'v7.0.2' 'sha' 'marketplace.json' 'install.sh' 'lifecycle-rules.md' 'stamp' 'tag'; do
     grep -qF -- "$w" "$u" || { fail "UPGRADE.md missing: $w"; ok=0; }
   done
+  grep -qF 'install.sh claude' "$u" && { fail "UPGRADE.md still has false 'install.sh claude' guidance"; ok=0; }
   [ "$ok" = 1 ] && pass
 }
 

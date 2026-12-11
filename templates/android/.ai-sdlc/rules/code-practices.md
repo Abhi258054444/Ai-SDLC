@@ -56,20 +56,20 @@ Edit this file when a review or a correction shows a missing rule: one testable 
   ```
 - **CP-22** Tool/type-driven screens come from one standalone enum file: one constant per tool, one method per property (`getTitle()`, `getDescription()`, `getIcon()`, …) each a `switch (this)` with a mandatory `default` (`""` for strings, `0` for ints/resource ids). Unknown resource ids are `0` and flagged in the report, never invented; no constants that were not requested. Screens/adapters call only `toolType.getX()` (enum parameter null-checked per CP-21), with no hardcoded strings or resource ids, so adding a tool changes only the enum file.
   ```java
-  // ❌ titleTextView.setText("Logo Generator"); iconImageView.setImageResource(R.drawable.ic_tool_generate);
+  // ❌ titleTextView.setText("Tool One"); iconImageView.setImageResource(R.drawable.ic_tool_one);
   // ✅ titleTextView.setText(toolType.getTitle()); iconImageView.setImageResource(toolType.getIcon());
   public String getTitle() {
       switch (this) {
-          case TOOL_1: return "Logo Generator";
+          case TOOL_1: return "Tool One";
           default:     return "";
       }
   }
   ```
 - **CP-23** Every Intent extra and Bundle key is an `Extras.EXTRA_*` constant (`com.core.constants.Extras`, imported; never fully qualified, never a string literal); a missing key is first added to `Extras.java` as a `public static final String`.
   ```java
-  // ❌ bundle.putBoolean("is_come_from_brand_kit", true);
-  // ❌ bundle.putBoolean(com.core.constants.Extras.EXTRA_IS_COME_FROM_BRAND_KIT, true);
-  // ✅ bundle.putBoolean(Extras.EXTRA_IS_COME_FROM_BRAND_KIT, true);
+  // ❌ bundle.putBoolean("is_from_settings", true);
+  // ❌ bundle.putBoolean(com.core.constants.Extras.EXTRA_IS_FROM_SETTINGS, true);
+  // ✅ bundle.putBoolean(Extras.EXTRA_IS_FROM_SETTINGS, true);
   ```
 
 ## Reviewer output

@@ -7,7 +7,7 @@
 ## 1. Edge-Case Interrogation Matrix (design questions)
 Cross-check every feature screen in `spec.md` against all 5 testable state categories:
 1. **Empty / Loading / Error / Partial Data**: First-time user empty state, API 500/timeout retry button, partial null fields in JSON response (`Gson`), image URL 404 placeholder in `obglide`.
-2. **Auth & App-State Edge Cases**: Guest vs signed-in user, `INVALID_TOKEN_CODE` silent guest re-login mid-action, `TOKEN_EXPIRED_CODE` mid-upload retry, insufficient app-specific balance / pro paywall redirect (`isPurchasedAdFree`).
+2. **Auth & App-State Edge Cases**: Guest vs signed-in user, `INVALID_TOKEN_CODE` silent guest re-login mid-action, `TOKEN_EXPIRED_CODE` mid-upload retry, insufficient app-specific balance / pro paywall redirect (`isProEnabled`).
 3. **Navigation & State Persistence**: Hardware back (`OnBackPressedCallback` -> `handleAppBackPress()`), toolbar back, unsaved draft confirmation dialog, Phone vs Tablet (`*Tab`) split behavior, process death restoring `Intent`/`Bundle` `Extras` keys.
 4. **System & Input Boundaries**: Permission denial & "Don't ask again" Settings deep-link, rotation (`ActivityScenario.recreate()`), dark mode, offline airplane-mode mid-flow, rapid double-tap debounce (`lastTimeClicked`), IME keyboard covering bottom CTAs.
 
@@ -17,7 +17,7 @@ Cross-check every feature screen in `spec.md` against all 5 testable state categ
 In non-Hilt OptimumBrew codebases (`MyVolley` / `SessionManager` / tool-enum singletons):
 - **Extract Pure Decision Helpers**: Keep balance/quota math, JSON/POJO mapping, pagination state, and enum routing (tool-enum switch-case methods) free of `Context`/`View` so they run as millisecond `Small` tests in `src/test/`.
 - **Constructor / Package-Private Test Seams**: Add package-private or constructor overloads accepting `(HelperDeps deps, Clock clock)` while keeping the public production no-arg/Context signature intact.
-- **`ObLogger` in Unit Tests**: Because production methods call `ObLogger.e(TAG, ...)` (User Coding Rule Part 1), methods invoking `android.util.Log` under the hood throw `Method ... not mocked` on bare JVM unless:
+- **`ObLogger` in Unit Tests**: Because production methods call `ObLogger.e(TAG, ...)` (.ai-sdlc/rules/code-practices.md CP-21), methods invoking `android.util.Log` under the hood throw `Method ... not mocked` on bare JVM unless:
   1. The test runs under `@RunWith(AndroidJUnit4::class)` with Robolectric (`ShadowLog`), **OR**
   2. Pure logic is separated from the Android `ObLogger` caller (or Robolectric handles Android-touching classes). Do **NOT** weaken `unitTests.returnDefaultValues = true` globally without realizing it hides real framework bugs!
 

@@ -89,12 +89,12 @@ Because users will need an updated `ai-sdlc` release to pick up the new pin, con
 ### Upgrade each AI tool
 
 - **Claude Code:**
+  `claude plugin marketplace update ai-sdlc` followed by `claude plugin update` is required for Claude Code upgrades (`install.sh` checks versions and does not overwrite an existing install):
   ```bash
   claude plugin marketplace update ai-sdlc
   claude plugin update ai-sdlc@ai-sdlc
   claude plugin update superpowers@ai-sdlc
   ```
-  (Or run `bash scripts/install.sh claude` from an updated clone.)
 
 - **OpenCode and Antigravity:**
   Pull the latest `Ai-SDLC` repo (`git checkout main && git pull` or download the release) and re-run `install.sh`:

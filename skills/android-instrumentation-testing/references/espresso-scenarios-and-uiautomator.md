@@ -118,11 +118,11 @@ If a future screen embeds a `ComposeView` inside an XML `Activity`/`Fragment`:
 ## 6. Open-IME `adjustResize` / `WindowInsetsAnimationCompat` Visibility Pattern
 Never rely solely on `closeSoftKeyboard()` when testing `EditText` forms or bottom sheets. Assert the open-IME layout explicitly:
 ```java
-onView(withId(R.id.etTitle)).perform(click(), typeText("Summer Sale"));
+onView(withId(R.id.etTitle)).perform(click(), typeText("Sample Title"));
 scenario.onActivity(activity -> {
     WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(activity.getWindow().getDecorView());
     assertTrue("IME must be visible after EditText click",
             insets != null && insets.isVisible(WindowInsetsCompat.Type.ime()));
 });
-onView(withId(R.id.llSheetGenerate)).check(matches(isCompletelyDisplayed()));
+onView(withId(R.id.btnSubmit)).check(matches(isCompletelyDisplayed()));
 ```

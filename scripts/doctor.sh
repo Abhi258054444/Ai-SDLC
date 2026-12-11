@@ -152,7 +152,7 @@ check_claude() {
   res=$(node -e '
     let list; try { list = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) { list = null; }
     if (!Array.isArray(list)) { console.log("SP|ERR|plugin list output is not a JSON list"); console.log("AI|ERR|plugin list output is not a JSON list"); process.exit(0); }
-    const v = process.argv[1], id = p => p.id || p.name || "";
+    const v = process.argv[1], av = (process.argv[2] || "").replace(/^v/, ""), id = p => p.id || p.name || "";
     const sp = list.filter(p => id(p).split("@")[0] === "superpowers");
     const pinned = sp.find(p => id(p) === "superpowers@ai-sdlc" && p.enabled === true && p.version === v);
     const others = sp.filter(p => id(p) !== "superpowers@ai-sdlc" && p.enabled === true);
@@ -165,8 +165,11 @@ check_claude() {
       console.log("SP|FAIL|" + why.join("; ") + " (reinstall with scripts/install.sh claude)");
     }
     const ai = list.find(p => id(p) === "ai-sdlc@ai-sdlc" && p.enabled === true);
-    console.log(ai ? "AI|PASS|ai-sdlc@ai-sdlc " + ai.version + " enabled" : "AI|FAIL|ai-sdlc@ai-sdlc not enabled (install with scripts/install.sh claude)");
-  ' "$SP_VERSION" <<<"$out")
+    const aiVer = ai ? String(ai.version || "").replace(/^v/, "") : "";
+    if (!ai) console.log("AI|FAIL|ai-sdlc@ai-sdlc not enabled (install with scripts/install.sh claude)");
+    else if (!av || aiVer !== av) console.log("AI|FAIL|ai-sdlc@ai-sdlc " + (ai.version || "unknown") + " enabled, expected " + (av || "unknown") + " (run: claude plugin marketplace update ai-sdlc && claude plugin update ai-sdlc@ai-sdlc)");
+    else console.log("AI|PASS|ai-sdlc@ai-sdlc " + ai.version + " enabled");
+  ' "$SP_VERSION" "${PLUGIN_VERSION#v}" <<<"$out")
   emit superpowers_single_pinned claude "$(sed -n 's/^SP|//p' <<<"$res")"
   emit ai_sdlc_installed claude "$(sed -n 's/^AI|//p' <<<"$res")"
 }
@@ -194,7 +197,7 @@ check_antigravity() {
   res=$(node -e '
     let list; try { list = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) { list = null; }
     if (!Array.isArray(list)) { console.log("SP|ERR|plugin list output is not a JSON list"); console.log("AI|ERR|plugin list output is not a JSON list"); process.exit(0); }
-    const v = process.argv[1], name = p => p.name || p.id || "";
+    const v = process.argv[1], av = (process.argv[2] || "").replace(/^v/, ""), name = p => p.name || p.id || "";
     const isLocal = s => !s || s === "local" || s.startsWith("local") || s.includes("/");
     const sp = list.filter(p => name(p).split("@")[0] === "superpowers" && p.enabled !== false);
     const desc = p => name(p) + " " + p.version + " from " + (p.source || "local");
@@ -203,14 +206,34 @@ check_antigravity() {
     else if (sp.length === 0) console.log("SP|FAIL|no enabled superpowers (install with scripts/install.sh antigravity)");
     else console.log("SP|FAIL|expected one superpowers " + v + " from a local path, found: " + sp.map(desc).join(", ") + " (reinstall with scripts/install.sh antigravity)");
     const ai = list.find(p => name(p) === "ai-sdlc" && p.enabled !== false);
-    console.log(ai ? "AI|PASS|ai-sdlc " + ai.version + " enabled" : "AI|FAIL|ai-sdlc not installed (install with scripts/install.sh antigravity)");
-  ' "$SP_VERSION" <<<"$out")
+    const aiVer = ai ? String(ai.version || "").replace(/^v/, "") : "";
+    if (!ai) console.log("AI|FAIL|ai-sdlc not installed (install with scripts/install.sh antigravity)");
+    else if (!av || aiVer !== av) console.log("AI|FAIL|ai-sdlc " + (ai.version || "unknown") + " enabled, expected " + (av || "unknown") + " (reinstall with scripts/install.sh antigravity)");
+    else console.log("AI|PASS|ai-sdlc " + ai.version + " enabled");
+  ' "$SP_VERSION" "${PLUGIN_VERSION#v}" <<<"$out")
   emit superpowers_single_pinned antigravity "$(sed -n 's/^SP|//p' <<<"$res")"
   emit ai_sdlc_installed antigravity "$(sed -n 's/^AI|//p' <<<"$res")"
 }
 
+check_opencode_spec() {
+  local check="$1" name="$2" want="$3" out="$4" specs count match others
+  specs=$(grep -oE "(^|[^[:alnum:]_-])${name}@[^[:space:]\"',)]+" <<<"$out" | sed -E "s/^[^${name:0:1}]//")
+  count=$(grep -c . <<<"$specs" || true)
+  match=$(grep -cxF -- "$want" <<<"$specs" || true)
+  others=$(grep -vxF -- "$want" <<<"$specs" | grep . | sort -u | tr '\n' ' ')
+  if [ "$count" = 1 ] && [ "$match" = 1 ]; then
+    report PASS "$check" "opencode: $want"
+  elif [ -n "$others" ]; then
+    report FAIL "$check" "opencode: other $name specs: ${others% } (reinstall with scripts/install.sh opencode)"
+  elif [ "$count" -gt 1 ]; then
+    report FAIL "$check" "opencode: expected 1 $want, found $count (reinstall with scripts/install.sh opencode)"
+  else
+    report FAIL "$check" "opencode: $want not in plugin list (install with scripts/install.sh opencode)"
+  fi
+}
+
 check_opencode() {
-  local cli out others ai_spec
+  local cli out ai_spec
   cli=$(find_cli "${AI_SDLC_OPENCODE_CLI:-}" opencode "$OPENCODE_APP_CLI")
   if [ -z "$cli" ]; then
     report INFO superpowers_single_pinned "opencode: OpenCode CLI not found, skipped"
@@ -222,20 +245,9 @@ check_opencode() {
     report FAIL ai_sdlc_installed "opencode: '$cli plugin list' failed"
     return
   fi
-  others=$(grep -oE 'superpowers@[^[:space:]]+' <<<"$out" | grep -vxF -- "$SP_OPENCODE_SPEC" | sort -u | tr '\n' ' ')
-  if grep -qF -- "$SP_OPENCODE_SPEC" <<<"$out" && [ -z "$others" ]; then
-    report PASS superpowers_single_pinned "opencode: $SP_OPENCODE_SPEC"
-  elif [ -n "$others" ]; then
-    report FAIL superpowers_single_pinned "opencode: other superpowers specs: ${others% } (reinstall with scripts/install.sh opencode)"
-  else
-    report FAIL superpowers_single_pinned "opencode: $SP_OPENCODE_SPEC not in plugin list (install with scripts/install.sh opencode)"
-  fi
+  check_opencode_spec superpowers_single_pinned superpowers "$SP_OPENCODE_SPEC" "$out"
   ai_spec="ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v${PLUGIN_VERSION#v}"
-  if grep -qF -- "$ai_spec" <<<"$out"; then
-    report PASS ai_sdlc_installed "opencode: $ai_spec"
-  else
-    report FAIL ai_sdlc_installed "opencode: $ai_spec not in plugin list (install with scripts/install.sh opencode)"
-  fi
+  check_opencode_spec ai_sdlc_installed ai-sdlc "$ai_spec" "$out"
 }
 
 for t in claude antigravity opencode; do

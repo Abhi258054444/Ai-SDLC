@@ -34,7 +34,7 @@ Use this skill across **design (edge-case questions)**, **planning (testability)
 Test **observable behavior and contracts**, NOT whether Android `Activity`/`ViewBinding` internals or third-party Glide/Volley internals work:
 1. **State on Screen**: User-visible widgets, disabled/loading states, Figma parity, error banners (`TextView`/`RecyclerView`/dialogs).
 2. **State Held in Memory**: State models, Presenter/ViewModel/Helper state transitions, form validation, app-specific state calculations (balances, quotas), pagination cursors.
-3. **Persisted State**: `BusinessCardContentProvider`/SQLite DAOs, `SessionManager`/`SharedPreferences`, offline cached JSON, downloaded templates/assets.
+3. **Persisted State**: `SampleContentProvider`/SQLite DAOs, `SessionManager`/`SharedPreferences`, offline cached JSON, downloaded templates/assets.
 4. **System & Lifecycle State**: Predictive back (`OnBackPressedCallback` -> `handleAppBackPress()`), Phone vs Tablet (`*Tab` / `sw600dp`), rotation/process recreation (`Bundle` `Extras`), permissions, dark mode.
 5. **Errors & Edge Cases**: Empty lists, malformed API payloads, `INVALID_TOKEN_CODE` / `TOKEN_EXPIRED_CODE` recovery, timeouts/offline mode, rapid double-taps, extreme string lengths.
 
@@ -48,7 +48,7 @@ Test **observable behavior and contracts**, NOT whether Android `Activity`/`View
 **CRITICAL AGP 7.2+ Rule**: Never share `src/sharedTest/java` across `test` and `androidTest` via `sourceSets { ... srcDirs += ... }` — AGP >= 7.2 fails with `Source directory already added to source set`. Place shared helpers in a separate module or `testFixtures` if needed, never shared `srcDirs`.
 
 ## 3. Test Doubles Rule (`Fake > Mock > Stub > Spy`)
-- Per Android Developers guidance: **fakes are preferred** over mocks and stubs for collaborators with real state or business rules (e.g., an in-memory `FakeSessionStore`, `FakeLogoRepository`, deterministic `FakeClock`), because mocks verify *how* code was called rather than *whether it works* and couple tests to refactors.
+- Per Android Developers guidance: **fakes are preferred** over mocks and stubs for collaborators with real state or business rules (e.g., an in-memory `FakeSessionStore`, `FakeItemRepository`, deterministic `FakeClock`), because mocks verify *how* code was called rather than *whether it works* and couple tests to refactors.
 - Reserve **Mockito** (`mockito-core` / `mockito-kotlin`) for thin boundary collaborators (analytics event fired, API queue enqueued once, callback invoked) with `Strictness.STRICT_STUBS`.
 - Reserve **Spies** (`@Spy`) for rare partial-real objects; never build brittle chains of stubbed mocks returning mocks.
 

@@ -84,14 +84,21 @@ if [ "$UPDATE" = 0 ] && [ -z "$TEMPLATE" ]; then
 fi
 
 # ---- placeholder values (android) ----
-gradle_files() { ls "$PROJECT"/app/build.gradle "$PROJECT"/app/build.gradle.kts 2>/dev/null; }
+gradle_files() {
+  local f
+  for f in "$PROJECT/app/build.gradle" "$PROJECT/app/build.gradle.kts"; do
+    [ -f "$f" ] && printf '%s\n' "$f"
+  done
+}
 
 # applicationId "x" / applicationId = "x" / applicationId 'x' (not applicationIdSuffix); unique, in file order
 read_packages() {
-  local files; files=$(gradle_files)
-  [ -n "$files" ] || return 0
-  # shellcheck disable=SC2086
-  sed -E 's://.*$::' $files \
+  local files=() f
+  while IFS= read -r f; do
+    [ -n "$f" ] && files+=("$f")
+  done < <(gradle_files)
+  [ "${#files[@]}" -gt 0 ] || return 0
+  sed -E 's://.*$::' "${files[@]}" \
     | grep -oE "applicationId[[:space:]]*=?[[:space:]]*[\"'][^\"']+[\"']" \
     | sed -E "s/^applicationId[[:space:]]*=?[[:space:]]*[\"']([^\"']+)[\"']$/\1/" \
     | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g'
@@ -99,9 +106,11 @@ read_packages() {
 
 # names of the blocks directly inside productFlavors { } (Groovy `V1 {`, Kotlin `create("V1") {`)
 read_flavors() {
-  local files; files=$(gradle_files)
-  [ -n "$files" ] || return 0
-  # shellcheck disable=SC2086
+  local files=() f
+  while IFS= read -r f; do
+    [ -n "$f" ] && files+=("$f")
+  done < <(gradle_files)
+  [ "${#files[@]}" -gt 0 ] || return 0
   awk '
     { line = $0; sub(/\/\/.*/, "", line) }
     !inpf && line ~ /productFlavors[[:space:]]*\{/ { inpf = 1; depth = 0 }
@@ -116,13 +125,15 @@ read_flavors() {
         else if (ch[i] == "}") { depth--; if (depth == 0) { inpf = 0; break } }
       }
     }
-  ' $files | awk '!seen[$0]++'
+  ' "${files[@]}" | awk '!seen[$0]++'
 }
 
 has_flavors_block() {
-  local files; files=$(gradle_files)
-  # shellcheck disable=SC2086
-  [ -n "$files" ] && grep -q 'productFlavors' $files
+  local files=() f
+  while IFS= read -r f; do
+    [ -n "$f" ] && files+=("$f")
+  done < <(gradle_files)
+  [ "${#files[@]}" -gt 0 ] && grep -q 'productFlavors' "${files[@]}"
 }
 
 find_emulator() {

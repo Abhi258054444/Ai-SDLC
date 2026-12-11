@@ -136,14 +136,14 @@ install_claude() {
     # NOTE <text> for any other enabled superpowers (any scope; the user-scope official one is disabled below)
     state=$(node -e '
       const parse = s => { try { const j = JSON.parse(s); return Array.isArray(j) ? j : null; } catch (e) { return null; } };
-      const mkt = parse(process.argv[1]), list = parse(process.argv[2]), v = process.argv[3];
+      const mkt = parse(process.argv[1]), list = parse(process.argv[2]), v = process.argv[3], av = process.argv[4].replace(/^v/, "");
       if (!mkt || !list) { console.log("ERR"); process.exit(0); }
       console.log("MKT " + (mkt.some(m => m.name === "ai-sdlc") ? "yes" : "no"));
       const id = p => p.id || p.name || "", scope = p => p.scope || "user";
       const on = p => p.enabled === true || p.projectEnabled === true;
-      for (const want of ["ai-sdlc@ai-sdlc", "superpowers@ai-sdlc"]) {
+      for (const [want, exp] of [["ai-sdlc@ai-sdlc", av], ["superpowers@ai-sdlc", v]]) {
         const p = list.find(p => id(p) === want && scope(p) === "user");
-        if (p && want === "superpowers@ai-sdlc" && String(p.version) !== v) console.log(want + " wrong " + p.version);
+        if (p && String(p.version || "").replace(/^v/, "") !== exp) console.log(want + " wrong " + p.version);
         else console.log(want + " " + (!p ? "absent" : p.enabled === true ? "enabled" : "disabled"));
       }
       const isOfficialUser = p => id(p) === "superpowers@claude-plugins-official" && scope(p) === "user";
@@ -152,7 +152,7 @@ install_claude() {
       for (const p of list) if (id(p).split("@")[0] === "superpowers" && id(p) !== "superpowers@ai-sdlc" && !isOfficialUser(p) && on(p))
         console.log("NOTE " + id(p) + " " + p.version + " is enabled at " + scope(p) + " scope"
           + (p.projectPath ? " in " + p.projectPath : "") + "; disable it there (two superpowers would be active)");
-    ' "$mkt" "$list" "$SP_VERSION")
+    ' "$mkt" "$list" "$SP_VERSION" "$AI_VERSION")
     [ "$state" != ERR ] || { echo "FAIL claude: plugin lists are not JSON lists"; FAILED=1; return 1; }
   else
     state=$'MKT no\nai-sdlc@ai-sdlc absent\nsuperpowers@ai-sdlc absent\nOFFICIAL enabled'
@@ -161,11 +161,13 @@ install_claude() {
     step "claude marketplace add" "add the ai-sdlc marketplace (GitHub $AI_REPO) to your user settings" \
       claude "$cli" plugin marketplace add "$AI_REPO" || return 1
   fi
-  local p
+  local p want_ver
   for p in ai-sdlc@ai-sdlc superpowers@ai-sdlc; do
+    want_ver="$SP_VERSION"
+    [ "$p" = "ai-sdlc@ai-sdlc" ] && want_ver="$AI_VERSION"
     case "$(sed -n "s/^$p //p" <<<"$state")" in
       enabled) skip "claude install $p" ;;
-      wrong\ *) echo "FAIL claude: $p $(sed -n "s/^$p wrong //p" <<<"$state") is installed, not $SP_VERSION;" \
+      wrong\ *) echo "FAIL claude: $p $(sed -n "s/^$p wrong //p" <<<"$state") is installed, not $want_ver;" \
         "run: claude plugin marketplace update ai-sdlc && claude plugin update $p"; FAILED=1 ;;
       disabled) step "claude enable $p" "enable $p at user scope" claude "$cli" plugin enable --scope user "$p" || return 1 ;;
       *) step "claude install $p" "install $p at user scope" claude "$cli" plugin install "$p" || return 1 ;;
@@ -184,7 +186,8 @@ install_claude() {
 
 # ---- OpenCode ----
 install_opencode() {
-  local cli="" list="" spec
+  local cli="" list="" spec all_specs="" remaining_specs=""
+  local -a removed=()
   echo "== OpenCode"
   if [ "$DRY_RUN" = 0 ]; then
     cli=$(find_cli "${AI_SDLC_OPENCODE_CLI:-}" opencode "$OPENCODE_APP_CLI")
@@ -194,8 +197,8 @@ install_opencode() {
     # other specs of the same plugins would leave two superpowers / two ai-sdlc active. Removed here only:
     # obra/superpowers at another ref, and ai-sdlc at another version; anything else is reported, not touched.
     local specs remove="" bad=0
-    specs=$(grep -oE '(^|[^[:alnum:]_-])(superpowers|ai-sdlc)@[^[:space:]]+' <<<"$list" | sed -E 's/^[^sa]//' \
-      | grep -vxF -e "$SP_OPENCODE_SPEC" -e "$AI_OPENCODE_SPEC" | sort -u)
+    all_specs=$(grep -oE '(^|[^[:alnum:]_-])(superpowers|ai-sdlc)@[^[:space:]"'\'',)]+' <<<"$list" | sed -E 's/^[^sa]//')
+    specs=$(grep -vxF -e "$SP_OPENCODE_SPEC" -e "$AI_OPENCODE_SPEC" <<<"$all_specs" | grep . | sort -u)
     for spec in $specs; do
       if [[ "$spec" =~ ^superpowers@git\+https://github\.com/obra/superpowers(\.git)?(#.*)?$ ]] \
           || [[ "$spec" =~ ^ai-sdlc@git\+https://github\.com/Abhi258054444/Ai-SDLC(\.git)?(#.*)?$ ]]; then
@@ -208,10 +211,17 @@ install_opencode() {
     for spec in $remove; do
       step "opencode remove $spec" "remove $spec from the global OpenCode config (replaced by the pinned spec)" \
         opencode "$cli" plugin remove "$spec" || return 1
+      removed+=("$spec")
     done
+    remaining_specs="$all_specs"
+    if [ "${#removed[@]}" -gt 0 ]; then
+      for spec in "${removed[@]}"; do
+        remaining_specs=$(grep -vxF -- "$spec" <<<"$remaining_specs" || true)
+      done
+    fi
   fi
   for spec in "$SP_OPENCODE_SPEC" "$AI_OPENCODE_SPEC"; do
-    if [ "$DRY_RUN" = 0 ] && grep -qF -- "$spec" <<<"$list"; then skip "opencode add ${spec%%@*}"; else
+    if [ "$DRY_RUN" = 0 ] && grep -qxF -- "$spec" <<<"$remaining_specs"; then skip "opencode add ${spec%%@*}"; else
       step "opencode add ${spec%%@*}" "install $spec and add it to the global OpenCode config" \
         opencode "$cli" plugin add "$spec" || return 1
     fi

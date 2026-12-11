@@ -69,9 +69,9 @@ adb -s "$SERIAL" shell "pm grant $PKG android.permission.POST_NOTIFICATIONS"
 ---
 
 ## 3. Input, Display, Activity & Connectivity State Injection
-- **`input text` space trap**: `adb shell input text "Logo Maker"` FAILS at the space! Encode spaces as `%s`:
+- **`input text` space trap**: `adb shell input text "Sample App"` FAILS at the space! Encode spaces as `%s`:
   ```bash
-  adb -s "$SERIAL" shell input text 'Logo%sMaker'
+  adb -s "$SERIAL" shell input text 'Sample%sApp'
   ```
 - **Common navigation / gestures & `uiautomator dump` coordinate discovery**:
   - **OEM `INJECT_EVENTS` Trap**: Physical Xiaomi/HyperOS, Oppo/ColorOS, and Vivo devices throw `SecurityException: ... INJECT_EVENTS` on `adb shell input tap` unless **Developer options → USB debugging (Security settings)** is enabled. If blocked, switch automated tap flows to an emulator AVD (`emulator -avd <name> -no-snapshot-load`).
