@@ -39,9 +39,10 @@ Follow QA-01...QA-18 in qa-check.md; they define evidence, verdicts, recording a
    `parked-by-design` TCs are recorded as `parked`.
 7. Append one line per id, for your device, to docs/superpowers/qa/[FEATURE]/qa-results.jsonl in the QA-11 format
    (fields id, title, device, round, status, priority, video, screenshot, figma, evidence, log, fix_commit, debug).
-   Never rewrite earlier lines. From [FIXES], write `fix_commit` and `debug` on that id's lines in this round;
-   otherwise null. This matters: a later `fail` after a line with `fix_commit` set counts as a reopen, and two
-   reopens trigger debug mode.
+   Never rewrite earlier lines. `fix_commit` = the fix this line tests: that id's fix commit from [FIXES], and
+   `debug` = its root-cause file path if debug mode ran; otherwise null (round 1, and ids with no fix yet). This
+   matters: each round in which an id fails with `fix_commit` set counts as one reopen (phone and tablet in the
+   same round count once), and two reopens trigger debug mode.
 8. Never edit, drop or re-scope an approved TC. Extra exploratory cases are added as TC-X01... marked "added".
    A TC changed by a plan ruling is reported as "changed by ruling".
 9. Do not fix code. Do not fake a pass: a blocker (no device, no credits, no install) is reported as such.

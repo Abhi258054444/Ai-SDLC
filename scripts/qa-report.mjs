@@ -111,14 +111,13 @@ function buildItems(cases, rows) {
     if (statuses.length) {
       status = ['fail', 'blocked', 'parked', 'not-run', 'pass'].find((s) => statuses.includes(s));
     }
-    // Reopened (spec 5.6): fail lines after a line with fix_commit set, in file order.
-    const fileOrder = it.rows.slice().sort((a, b) => a.line - b.line);
-    let fixSeen = false;
-    let reopened = 0;
-    for (const r of fileOrder) {
-      if (r.status === 'fail' && fixSeen) reopened++;
-      if (r.fix_commit) fixSeen = true;
+    // Reopened (rule 14): a line's fix_commit is the fix that line tests, so the count is the number of distinct
+    // rounds with a fail line whose fix_commit is set (any device; phone and tablet in one round count once).
+    const reopenRounds = new Set();
+    for (const r of it.rows) {
+      if (r.status === 'fail' && r.fix_commit) reopenRounds.add(r.round);
     }
+    const reopened = reopenRounds.size;
     // Fixed in a round: a fail followed by a pass on the same device.
     let fixedInRound = false;
     const perDevice = {};

@@ -93,8 +93,8 @@ re-record `START`.
 4. **Test case.** If none covers it, the QA-author adds a `TC-Ann` marked "added after handoff" (no gate; shown in
    the final message).
 5. **Loop** under rule 14 for this issue, max 10 rounds. Carry the reopen counts from `qa-results.jsonl`; a user's
-   "still same issue" is written as a `fail` line (round = the latest QA round of that feature plus one) before
-   the next fix, so the count is right; at 2 reopens → debug mode. The `Reopened:` field of the `ESC-nn` entry
+   "still same issue" is written as a `fail` line (round = the latest QA round of that feature plus one;
+   `fix_commit` = the latest fix commit for that id) before the next fix, so the count is right; at 2 reopens → debug mode. The `Reopened:` field of the `ESC-nn` entry
    mirrors that count.
 6. **Report.** After every round regenerate it: `bash <plugin>/scripts/qa-report.sh docs/superpowers/qa/<feature>`.
 7. **Git end** (rule 15): never reset below `START`; create the `backup/…` branch, `git reset --soft START`,

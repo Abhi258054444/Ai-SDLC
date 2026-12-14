@@ -26,6 +26,11 @@ Source: spec §5 Testable behaviours "Quality"
 Steps: 1. User reviews output
 Expect (screen): looks right
 
+### TC-06 — Share works on both devices  P1 · device · phone+tablet
+Source: spec §5 Testable behaviours "Share sheet"
+Steps: 1. Open the editor 2. Tap Share
+Expect (screen): share sheet is visible
+
 ## Coverage
 | Behaviour / frame | TC ids |
 |---|---|

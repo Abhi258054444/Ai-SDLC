@@ -1197,7 +1197,7 @@ check_qa_report_builds() {
   out=$(bash "$REPO/scripts/qa-report.sh" "$QA_TMP" 2>/dev/null) || rc=$?
   [ "$rc" = 0 ] || { fail "exit $rc"; return; }
   [ -f "$QA_TMP/qa-report.html" ] || { fail "no qa-report.html"; return; }
-  for id in TC-01 TC-02 TC-03 TC-04 TC-05; do
+  for id in TC-01 TC-02 TC-03 TC-04 TC-05 TC-06; do
     grep -qF "$id" "$QA_TMP/qa-report.html" || { fail "missing $id"; ok=0; }
   done
   echo "$out" | grep -qE '^qa-report: .*qa-report\.html \([0-9]+ items\)$' || { fail "stdout: $out"; ok=0; }
@@ -1230,6 +1230,8 @@ check_qa_report_reopened() {
     const d=JSON.parse(require("fs").readFileSync(0,"utf8"));
     const f=id=>d.items.find(i=>i.id===id);
     a.ok(f("TC-03")); a.strictEqual(f("TC-03").reopened,2); a.strictEqual(f("TC-03").debugged,true);
+    a.strictEqual(f("TC-02").reopened,0);
+    a.ok(f("TC-06")); a.strictEqual(f("TC-06").reopened,2);
     a.strictEqual(f("TC-02").fixedInRound,true);
     a.strictEqual(f("TC-05").status,"not-run");
     a.strictEqual(f("TC-01").deviceStatus.tablet.status,"not-run");
