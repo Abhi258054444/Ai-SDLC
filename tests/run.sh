@@ -1154,7 +1154,7 @@ check_install_claude_ai_wrong_version() {
 qa_report_setup() {
   QA_TMP="${TMPDIR:-/tmp}/ai-sdlc-tests/qa-report-$1"
   rm -rf "$QA_TMP"; mkdir -p "$QA_TMP"
-  cp "$REPO"/tests/fixtures/qa-report/* "$QA_TMP/"
+  cp -R "$REPO"/tests/fixtures/qa-report/. "$QA_TMP/"
 }
 
 qa_report_data() {
@@ -1205,6 +1205,11 @@ check_qa_report_reopened() {
     a.ok(f("TC-03")); a.strictEqual(f("TC-03").reopened,2); a.strictEqual(f("TC-03").debugged,true);
     a.strictEqual(f("TC-02").fixedInRound,true);
     a.strictEqual(f("TC-05").status,"not-run");
+    a.strictEqual(f("TC-01").deviceStatus.tablet.status,"not-run");
+    a.notStrictEqual(f("TC-01").status,"pass");
+    a.strictEqual(f("TC-01").deviceStatus.phone.figmaImage,"figma/100-1.png");
+    a.strictEqual(f("TC-02").deviceStatus.phone.figmaImage,"");
+    a.strictEqual(f("TC-02").deviceStatus.phone.figma,"100:2");
   ' >/dev/null 2>&1; then pass; else fail "data block assertions"; fi
 }
 

@@ -98,8 +98,9 @@ h2 { font-size:16px; margin:24px 0 8px; }
     if (item.dependsOn) html += '<div class="muted">Depends on: ' + esc(item.dependsOn) + '</div>';
     Object.keys(item.deviceStatus).forEach(function (name) {
       var d = item.deviceStatus[name];
-      html += '<h3>' + esc(name) + ' ' + badge(d.status) + ' <span class="muted">round ' + esc(d.round) + '</span></h3>' + media(d);
-      if (d.figma) html += '<div>Figma: ' + esc(d.figma) + '</div>';
+      html += '<h3>' + esc(name) + ' ' + badge(d.status) + (d.round ? ' <span class="muted">round ' + esc(d.round) + '</span>' : '') + '</h3>' + media(d);
+      if (d.figma && d.figmaImage) html += '<div>Figma: ' + esc(d.figma) + '</div><div class="media"><figure><img loading="lazy" src="' + esc(d.figmaImage) + '" alt="Figma frame"></figure></div>';
+      else if (d.figma) html += '<div>Figma: ' + esc(d.figma) + '</div>';
       if (d.evidence) html += '<div>Evidence:</div><pre>' + esc(d.evidence) + '</pre>';
       html += '<div>Log: ' + (d.log ? esc(d.log) : '<span class="muted">none</span>') + '</div>';
     });
@@ -114,13 +115,14 @@ h2 { font-size:16px; margin:24px 0 8px; }
   }
 
   function row(item) {
-    var phone = item.deviceStatus.phone ? item.deviceStatus.phone.status : 'not-run';
-    var tablet = item.deviceStatus.tablet ? item.deviceStatus.tablet.status : null;
+    var names = Object.keys(item.deviceStatus);
+    var badges = names.length ? names.map(function (n) {
+      return '<span>' + esc(n) + ' ' + badge(item.deviceStatus[n].status) + '</span>';
+    }).join('') : '<span>phone ' + badge('not-run') + '</span>';
     return '<details class="row"><summary><span class="id">' + esc(item.id) + '</span>' +
       '<span class="title">' + esc(item.title) + '</span>' +
       (item.priority ? '<span class="muted">' + esc(item.priority) + '</span>' : '') +
-      '<span>phone ' + badge(phone) + '</span>' +
-      (tablet ? '<span>tablet ' + badge(tablet) + '</span>' : '') +
+      badges +
       (item.reopened > 0 ? '<span class="badge s-fail">reopened ' + esc(item.reopened) + '</span>' : '') +
       '</summary>' + detail(item) + '</details>';
   }

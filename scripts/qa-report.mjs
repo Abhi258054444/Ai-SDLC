@@ -66,6 +66,14 @@ function str(value) {
   return value === undefined || value === null ? '' : String(value);
 }
 
+// Figma frame image for a node id: figma/<id with ':' replaced by '-'>.png, only if the file exists.
+function figmaImagePath(figma) {
+  const name = str(figma).replace(/:/g, '-');
+  if (!/^[A-Za-z0-9._-]+$/.test(name) || name.startsWith('.')) return '';
+  const rel = 'figma/' + name + '.png';
+  return fs.existsSync(path.join(qaDir, rel)) ? rel : '';
+}
+
 function buildItems(cases, rows) {
   const byId = new Map();
   for (const c of cases) byId.set(c.id, { ...c, rows: [] });
@@ -82,6 +90,9 @@ function buildItems(cases, rows) {
   for (const it of byId.values()) {
     const sorted = it.rows.slice().sort((a, b) => a.round - b.round || a.line - b.line);
     const devices = {};
+    for (const name of it.devices.split('+')) {
+      if (name) devices[name] = { status: 'not-run', round: 0 };
+    }
     for (const r of sorted) {
       // later rounds overwrite earlier ones, so the last row per device is the latest round
       devices[r.device] = r;
@@ -92,6 +103,7 @@ function buildItems(cases, rows) {
       deviceList[d] = {
         status: r.status, round: r.round, video: str(r.video), screenshot: str(r.screenshot),
         figma: str(r.figma), evidence: str(r.evidence), log: str(r.log),
+        figmaImage: figmaImagePath(r.figma),
       };
     }
     const statuses = Object.values(deviceList).map((d) => d.status);
