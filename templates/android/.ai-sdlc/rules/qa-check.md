@@ -17,7 +17,7 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 - **QA-10** Save the device steps run for each TC as `flows/<id>.sh` so the next round and debug mode replay them exactly.
 
 ## Record
-- **QA-11** Append one JSON line per id, device and round to `qa-results.jsonl` (fields and `status` values of the QA design spec §5.4).
+- **QA-11** Append one JSON line per id, device and round to `qa-results.jsonl` (one JSON object per line) with fields `id, title, device, round, status, priority, video, screenshot, figma, evidence, log, fix_commit, debug`; `status` is one of `pass | fail | blocked | not-run | parked`.
 - **QA-12** Return to the main agent only: counts per status and the failed/blocked ids.
 
 ## Standing checks
