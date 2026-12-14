@@ -527,7 +527,7 @@ check_init_idempotent() {
   sed -i '' 's/\*\*CP-01\*\*/**CP-01** USER EDIT/' "$cp"
   echo 'outer text after the block' >> "$dir/AGENTS.md"
   AI_SDLC_EMULATOR_CLI=/nonexistent bash "$INIT" "$dir" </dev/null >/dev/null 2>&1 || { fail "second init"; return; }
-  grep -qF '**CP-01** USER EDIT' "$cp" || { fail "CP edit overwritten"; ok=0; }
+  grep -qF '**CP-01** USER EDIT' "$cp" && { fail "edit to a plugin-managed file survived"; ok=0; }
   n=$(grep -cF '<!-- ai-sdlc:start -->' "$dir/AGENTS.md")
   [ "$n" = 1 ] || { fail "block count $n"; ok=0; }
   grep -qxF 'outer text after the block' "$dir/AGENTS.md" || { fail "outer text lost"; ok=0; }
@@ -539,11 +539,126 @@ check_init_update_refreshes_stamp() {
   dir=$(mkinitfixture init_update_refreshes_stamp v0.9.0)
   rm "$dir/.ai-sdlc/profile.md"
   bash "$INIT" --update "$dir" </dev/null >/dev/null 2>&1 || { fail "init --update rc=$?"; return; }
-  [ -e "$dir/.ai-sdlc/profile.md" ] && { fail "--update copied template files"; return; }
-  cp "$REPO/templates/android/.ai-sdlc/profile.md" "$dir/.ai-sdlc/profile.md"
+  [ -s "$dir/.ai-sdlc/profile.md" ] || { fail "--update did not create the missing profile.md"; return; }
+  grep -qE '\{\{[A-Z_]+\}\}' "$dir/.ai-sdlc/profile.md" && { fail "profile.md placeholders left"; return; }
   out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
-  if [ "$rc" = 0 ] && grep -q '^PASS rules_stamp_current' <<<"$out" \
+  if [ "$rc" = 0 ] && grep -q '^PASS rules_stamp_current' <<<"$out" && grep -q '^PASS managed_rules_current' <<<"$out" \
       && [ "$(grep -cF '<!-- ai-sdlc:start -->' "$dir/AGENTS.md")" = 1 ]; then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+# managed_is <dir> <set> <rel>: project file == stamp(<set>, plugin version) + templates/<set> body
+managed_is() {
+  cmp -s "$1/.ai-sdlc/$3" <({ managed_stamp "$2"; cat "$REPO/templates/$2/.ai-sdlc/$3"; })
+}
+
+# snapshot <dir>: checksums of every .ai-sdlc file (to prove nothing changed)
+snapshot() { (cd "$1/.ai-sdlc" && find . -type f | sort | xargs cksum); }
+
+check_init_managed_fresh() {
+  local dir out f ok=1
+  dir=$(mkandroidfixture init_managed_fresh_android)
+  out=$(AI_SDLC_EMULATOR_CLI=/nonexistent bash "$INIT" "$dir" </dev/null 2>&1) || { fail "android init rc=$?"; echo "$out"; return; }
+  for f in $MANAGED_RULES; do managed_is "$dir" android "$f" || { fail "android $f not stamp+template"; ok=0; }; done
+  grep -qF 'created   .ai-sdlc/rules/code-practices.md' <<<"$out" || { fail "no created line"; ok=0; echo "$out"; }
+  dir=$(mkfixture init_managed_fresh_generic)
+  bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>&1 || { fail "generic init rc=$?"; return; }
+  for f in $MANAGED_RULES; do managed_is "$dir" generic "$f" || { fail "generic $f not stamp+template"; ok=0; }; done
+  [ "$ok" = 1 ] && pass
+}
+
+check_init_managed_update_old() {
+  local dir out
+  dir=$(mkinitfixture init_managed_update_old)
+  stamp_managed "$dir" android 0.9.0
+  out=$(bash "$INIT" --update "$dir" </dev/null 2>&1) || { fail "rc=$?"; echo "$out"; return; }
+  if grep -qF "updated   .ai-sdlc/rules/code-practices.md (v0.9.0 → v$PLUGIN_VER)" <<<"$out" \
+      && managed_is "$dir" android rules/code-practices.md && managed_is "$dir" android rules/figma-check.md
+  then pass; else fail; echo "$out"; fi
+}
+
+check_init_managed_unchanged() {
+  local dir out
+  dir=$(mkinitfixture init_managed_unchanged)
+  out=$(bash "$INIT" --update "$dir" </dev/null 2>&1) || { fail "rc=$?"; echo "$out"; return; }
+  if grep -qF 'unchanged .ai-sdlc/rules/figma-check.md' <<<"$out"; then pass; else fail; echo "$out"; fi
+}
+
+# a project initialized before managed files existed: unstamped, locally edited → replaced and stamped
+check_init_managed_unstamped() {
+  local dir out cp
+  dir=$(mkinitfixture init_managed_unstamped)
+  cp="$dir/.ai-sdlc/rules/code-practices.md"
+  cp "$REPO/templates/android/.ai-sdlc/rules/code-practices.md" "$cp"
+  sed -i '' 's/\*\*CP-01\*\*/**CP-01** USER EDIT/' "$cp"
+  out=$(bash "$INIT" --update "$dir" </dev/null 2>&1) || { fail "rc=$?"; echo "$out"; return; }
+  if grep -qF 'updated   .ai-sdlc/rules/code-practices.md (stamped)' <<<"$out" && ! grep -qF 'USER EDIT' "$cp" \
+      && managed_is "$dir" android rules/code-practices.md; then pass; else fail; echo "$out"; fi
+}
+
+check_init_managed_generic_kept() {
+  local dir f ok=1
+  dir=$(mkfixture init_managed_generic_kept)
+  bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>&1 || { fail "init rc=$?"; return; }
+  bash "$INIT" --update "$dir" </dev/null >/dev/null 2>&1 || { fail "update rc=$?"; return; }
+  for f in $MANAGED_RULES; do managed_is "$dir" generic "$f" || { fail "$f is not generic after --update"; ok=0; }; done
+  [ "$ok" = 1 ] && pass
+}
+
+check_init_managed_no_downgrade() {
+  local dir out before
+  dir=$(mkinitfixture init_managed_no_downgrade v9.0.0)
+  before=$(snapshot "$dir")
+  out=$(bash "$INIT" --update "$dir" </dev/null 2>&1) || { fail "rc=$?"; echo "$out"; return; }
+  if grep -qF "kept      .ai-sdlc/rules/code-practices.md (project v9.0.0 is newer than plugin v$PLUGIN_VER: update the plugin in this tool)" <<<"$out" \
+      && grep -qF "kept      .ai-sdlc/lifecycle-rules.md (project v9.0.0 is newer than plugin v$PLUGIN_VER" <<<"$out" \
+      && [ "$(snapshot "$dir")" = "$before" ]; then pass; else fail; echo "$out"; fi
+}
+
+check_init_managed_mixed_sets() {
+  local dir rc before
+  dir=$(mkinitfixture init_managed_mixed_sets)
+  { managed_stamp generic; cat "$REPO/templates/generic/.ai-sdlc/rules/figma-check.md"; } > "$dir/.ai-sdlc/rules/figma-check.md"
+  before=$(snapshot "$dir")
+  bash "$INIT" --update "$dir" </dev/null >/dev/null 2>"$dir.err"; rc=$?
+  if [ "$rc" = 1 ] && grep -qF 'different template sets' "$dir.err" && [ "$(snapshot "$dir")" = "$before" ]
+  then pass; else fail "rc=$rc"; cat "$dir.err"; fi
+}
+
+check_init_managed_empty_file() {
+  local dir
+  dir=$(mkinitfixture init_managed_empty_file)
+  : > "$dir/.ai-sdlc/rules/code-practices.md"
+  bash "$INIT" --update "$dir" </dev/null >/dev/null 2>&1 || { fail "rc=$?"; return; }
+  if managed_is "$dir" android rules/code-practices.md; then pass; else fail; head -2 "$dir/.ai-sdlc/rules/code-practices.md"; fi
+}
+
+check_init_managed_one_stamped() {
+  local dir
+  dir=$(mkinitfixture init_managed_one_stamped)
+  { managed_stamp generic; cat "$REPO/templates/generic/.ai-sdlc/rules/figma-check.md"; } > "$dir/.ai-sdlc/rules/figma-check.md"
+  rm "$dir/.ai-sdlc/rules/code-practices.md"
+  bash "$INIT" --update "$dir" </dev/null >/dev/null 2>&1 || { fail "rc=$?"; return; }
+  if managed_is "$dir" generic rules/code-practices.md; then pass; else fail; fi
+}
+
+check_init_template_flag_vs_stamp() {
+  local dir rc
+  dir=$(mkinitfixture init_template_flag_vs_stamp)
+  bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>"$dir.err"; rc=$?
+  if [ "$rc" = 0 ] && grep -qF 'using android from the existing stamp (ignoring --template generic)' "$dir.err" \
+      && managed_is "$dir" android rules/code-practices.md; then pass; else fail "rc=$rc"; cat "$dir.err"; fi
+}
+
+check_init_no_plugin_version() {
+  local plug dir rc
+  plug="${TMPDIR:-/tmp}/ai-sdlc-tests/no_plugin_version_plugin"
+  rm -rf "$plug"; mkdir -p "$plug"
+  cp -R "$REPO/scripts" "$REPO/skills" "$REPO/templates" "$REPO/.claude-plugin" "$plug/"
+  rm "$plug/.claude-plugin/plugin.json"
+  dir=$(mkfixture init_no_plugin_version)
+  bash "$plug/scripts/init.sh" --template generic "$dir" </dev/null >/dev/null 2>"$dir.err"; rc=$?
+  if [ "$rc" = 1 ] && grep -qF 'plugin version unreadable' "$dir.err" && [ ! -e "$dir/.ai-sdlc" ]
+  then pass; else fail "rc=$rc"; cat "$dir.err"; fi
 }
 
 check_init_claude_md_import() {
@@ -564,7 +679,7 @@ check_init_no_template() {
   [ "$rc" = 2 ] && grep -qF -- '--template' <<<"$out" || { fail "rc=$rc"; echo "$out"; return; }
   [ -e "$dir/.ai-sdlc" ] && { fail "wrote files before exiting"; return; }
   bash "$INIT" --yes "$dir" </dev/null >/dev/null 2>&1; rc=$?
-  if [ "$rc" = 0 ] && cmp -s "$dir/.ai-sdlc/rules/code-practices.md" "$REPO/templates/generic/.ai-sdlc/rules/code-practices.md"
+  if [ "$rc" = 0 ] && managed_is "$dir" generic rules/code-practices.md
   then pass; else fail "--yes rc=$rc"; fi
 }
 

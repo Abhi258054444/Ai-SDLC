@@ -6,14 +6,20 @@
 #   --template  template set to copy into <project>/.ai-sdlc/. Without it: android when the project has
 #               settings.gradle* and app/build.gradle*; else asked on stdin when stdin is a terminal;
 #               else generic with --yes; else exit 2.
-#   --update    refresh only .ai-sdlc/lifecycle-rules.md and the AGENTS.md block (no template files)
+#   --update    refresh lifecycle-rules.md, the AGENTS.md block and the plugin-managed rule files, and create
+#               missing project files; never overwrites profile.md or rules/test-environment.md. The template set
+#               comes from the managed files' stamp (else android when the project looks like one, else generic)
 #   --yes       never ask; an undecided template becomes generic
 #
 # What it writes:
-#   .ai-sdlc/profile.md, .ai-sdlc/rules/*  copied from templates/<set>/ only where missing (never overwritten);
-#                                          placeholders in new files are filled from the project, the rest
-#                                          become "TODO(user): <what>"
-#   .ai-sdlc/lifecycle-rules.md            the plugin's version-stamped rules, always overwritten
+#   .ai-sdlc/rules/code-practices.md,      plugin-managed: on every run, line 1 = stamp
+#   .ai-sdlc/rules/figma-check.md          "<!-- ai-sdlc managed rules v<version> <set>: ... -->", then the template
+#                                          body; replaced when different, never downgraded (a stamp newer than
+#                                          the plugin is kept). The set in an existing stamp wins over --template
+#   .ai-sdlc/profile.md,                   project-owned: copied from templates/<set>/ only where missing (never
+#   .ai-sdlc/rules/test-environment.md     overwritten); placeholders in new files are filled from the project,
+#                                          the rest become "TODO(user): <what>"
+#   .ai-sdlc/lifecycle-rules.md            the plugin's version-stamped rules, overwritten unless newer
 #   AGENTS.md                              the block between <!-- ai-sdlc:start --> / <!-- ai-sdlc:end -->
 #                                          (created, or replaced in place; other content is kept)
 #   CLAUDE.md                              "@AGENTS.md" appended if the file exists without that line
@@ -63,12 +69,48 @@ die() { echo "init: $1" >&2; exit 1; }
 PROJECT=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || PROJECT=""
 [ -n "$PROJECT" ] || die "$DIR is not inside a git repository"
 [ -s "$RULES_SRC" ] || die "plugin file missing: $RULES_SRC"
+PLUGIN_JSON="$PLUGIN_DIR/.claude-plugin/plugin.json"
+PLUGIN_VERSION=$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$PLUGIN_JSON" 2>/dev/null | head -1)
+PLUGIN_VERSION="${PLUGIN_VERSION#v}"
+[ -n "$PLUGIN_VERSION" ] || die "plugin version unreadable: $PLUGIN_JSON"
+# shellcheck source=version-lib.sh
+. "$PLUGIN_DIR/scripts/version-lib.sh"
 AI="$PROJECT/.ai-sdlc"
+MANAGED_FILES=(rules/code-practices.md rules/figma-check.md)
+
+is_managed() {
+  local m
+  for m in "${MANAGED_FILES[@]}"; do [ "$1" = "$m" ] && return 0; done
+  return 1
+}
+# read_managed_stamp <file>: prints "<version> <set>" from line 1, or nothing
+read_managed_stamp() {
+  head -1 "$1" 2>/dev/null | sed -nE "s/$MANAGED_STAMP_RE.*/\1 \2/p"
+}
+managed_stamp_line() {
+  echo "<!-- ai-sdlc managed rules v$PLUGIN_VERSION $1: generated from the ai-sdlc plugin, do not edit; change it in the Ai-SDLC repo -->"
+}
 
 # ---- template choice (before anything is written) ----
 is_android() {
   ls "$PROJECT"/settings.gradle* >/dev/null 2>&1 && ls "$PROJECT"/app/build.gradle* >/dev/null 2>&1
 }
+STAMP_SET=""
+for rel in "${MANAGED_FILES[@]}"; do
+  set_found=$(read_managed_stamp "$AI/$rel"); set_found="${set_found#* }"
+  [ -n "$set_found" ] || continue
+  if [ -n "$STAMP_SET" ] && [ "$STAMP_SET" != "$set_found" ]; then
+    die "managed rule files name different template sets (android/generic); fix .ai-sdlc/rules/ by hand"
+  fi
+  STAMP_SET="$set_found"
+done
+if [ -n "$STAMP_SET" ]; then
+  [ -n "$TEMPLATE" ] && [ "$TEMPLATE" != "$STAMP_SET" ] \
+    && echo "init: using $STAMP_SET from the existing stamp (ignoring --template $TEMPLATE)" >&2
+  TEMPLATE="$STAMP_SET"
+elif [ "$UPDATE" = 1 ] && [ -z "$TEMPLATE" ]; then
+  if is_android; then TEMPLATE=android; else TEMPLATE=generic; fi
+fi
 if [ "$UPDATE" = 0 ] && [ -z "$TEMPLATE" ]; then
   if is_android; then
     TEMPLATE=android
@@ -187,23 +229,52 @@ fill_file() {
   perl -pi -e 's/\{\{(APP_NAME|PACKAGES|FLAVORS|ASSEMBLE_TASK|UNIT_TEST_TASK|LINT_TASK|PHONE_AVD|TABLET_AVD)\}\}/$ENV{"V_$1"}/g' "$1"
 }
 
-# ---- template files (only where missing) ----
-if [ "$UPDATE" = 0 ]; then
-  SRC="$PLUGIN_DIR/templates/$TEMPLATE/.ai-sdlc"
-  [ -d "$SRC" ] || die "template missing: $SRC"
-  [ "$TEMPLATE" = android ] && fill_values
-  while IFS= read -r rel; do
-    rel="${rel#./}"
-    if [ -e "$AI/$rel" ]; then
-      echo "kept      .ai-sdlc/$rel (already present)"
-    else
-      mkdir -p "$(dirname "$AI/$rel")" || die "cannot create $(dirname "$AI/$rel")"
-      cp "$SRC/$rel" "$AI/$rel" || die "cannot write .ai-sdlc/$rel"
-      [ "$TEMPLATE" = android ] && fill_file "$AI/$rel"
-      echo "created   .ai-sdlc/$rel ($TEMPLATE template)"
+# ---- project-owned template files (only where missing) ----
+SRC="$PLUGIN_DIR/templates/$TEMPLATE/.ai-sdlc"
+[ -d "$SRC" ] || die "template missing: $SRC"
+VALUES_FILLED=0
+while IFS= read -r rel; do
+  rel="${rel#./}"
+  is_managed "$rel" && continue
+  if [ -e "$AI/$rel" ]; then
+    echo "kept      .ai-sdlc/$rel (already present)"
+  else
+    mkdir -p "$(dirname "$AI/$rel")" || die "cannot create $(dirname "$AI/$rel")"
+    cp "$SRC/$rel" "$AI/$rel" || die "cannot write .ai-sdlc/$rel"
+    if [ "$TEMPLATE" = android ]; then
+      [ "$VALUES_FILLED" = 1 ] || { fill_values; VALUES_FILLED=1; }
+      fill_file "$AI/$rel"
     fi
-  done < <(cd "$SRC" && find . -type f | sort)
-fi
+    echo "created   .ai-sdlc/$rel ($TEMPLATE template)"
+  fi
+done < <(cd "$SRC" && find . -type f | sort)
+
+# ---- plugin-managed rule files (every run) ----
+for rel in "${MANAGED_FILES[@]}"; do
+  [ -s "$SRC/$rel" ] || die "template missing: $SRC/$rel"
+  dst="$AI/$rel"
+  new=$(mktemp "${TMPDIR:-/tmp}/ai-sdlc-managed.XXXXXX") || die "mktemp failed"
+  { managed_stamp_line "$TEMPLATE"; cat "$SRC/$rel"; } > "$new" || { rm -f "$new"; die "cannot build .ai-sdlc/$rel"; }
+  if [ ! -e "$dst" ]; then
+    mkdir -p "$(dirname "$dst")" && cat "$new" > "$dst" || { rm -f "$new"; die "cannot write .ai-sdlc/$rel"; }
+    echo "created   .ai-sdlc/$rel ($TEMPLATE, plugin-managed v$PLUGIN_VERSION)"
+  elif cmp -s "$new" "$dst"; then
+    echo "unchanged .ai-sdlc/$rel"
+  else
+    old=$(read_managed_stamp "$dst"); old="${old%% *}"
+    if [ -n "$old" ] && [ "$(version_cmp "$old" "$PLUGIN_VERSION")" = 1 ]; then
+      echo "kept      .ai-sdlc/$rel (project v$old is newer than plugin v$PLUGIN_VERSION: update the plugin in this tool)"
+    else
+      cat "$new" > "$dst" || { rm -f "$new"; die "cannot write .ai-sdlc/$rel"; }
+      if [ -n "$old" ]; then
+        echo "updated   .ai-sdlc/$rel (v$old → v$PLUGIN_VERSION)"
+      else
+        echo "updated   .ai-sdlc/$rel (stamped)"
+      fi
+    fi
+  fi
+  rm -f "$new"
+done
 
 # ---- lifecycle-rules.md (always the plugin's copy) ----
 mkdir -p "$AI" || die "cannot create $AI"
@@ -212,6 +283,9 @@ if [ ! -e "$AI/lifecycle-rules.md" ]; then
   echo "created   .ai-sdlc/lifecycle-rules.md ($(head -1 "$RULES_SRC"))"
 elif cmp -s "$RULES_SRC" "$AI/lifecycle-rules.md"; then
   echo "unchanged .ai-sdlc/lifecycle-rules.md"
+elif lver=$(head -1 "$AI/lifecycle-rules.md" | sed -nE 's/^<!-- ai-sdlc lifecycle rules v?([0-9][^ ]*) -->$/\1/p') \
+    && [ -n "$lver" ] && [ "$(version_cmp "$lver" "$PLUGIN_VERSION")" = 1 ]; then
+  echo "kept      .ai-sdlc/lifecycle-rules.md (project v$lver is newer than plugin v$PLUGIN_VERSION: update the plugin in this tool)"
 else
   cp "$RULES_SRC" "$AI/lifecycle-rules.md" || die "cannot write .ai-sdlc/lifecycle-rules.md"
   echo "updated   .ai-sdlc/lifecycle-rules.md ($(head -1 "$RULES_SRC"))"
