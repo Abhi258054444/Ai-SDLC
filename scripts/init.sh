@@ -8,7 +8,7 @@
 #               else generic with --yes; else exit 2.
 #   --update    refresh lifecycle-rules.md, the AGENTS.md block and the plugin-managed rule files, and create
 #               missing project files; never overwrites profile.md or rules/test-environment.md. The template set
-#               comes from the managed files' stamp (else android when the project looks like one, else generic)
+#               comes from the managed files' stamp (else android when the project or its .ai-sdlc files look like one, else generic)
 #   --yes       never ask; an undecided template becomes generic
 #
 # What it writes:
@@ -109,7 +109,10 @@ if [ -n "$STAMP_SET" ]; then
     && echo "init: using $STAMP_SET from the existing stamp (ignoring --template $TEMPLATE)" >&2
   TEMPLATE="$STAMP_SET"
 elif [ "$UPDATE" = 1 ] && [ -z "$TEMPLATE" ]; then
-  if is_android; then TEMPLATE=android; else TEMPLATE=generic; fi
+  # no stamp yet (project set up before managed files): every released android code-practices.md and
+  # test-environment.md names ObLogger, the generic set never does (tests/run.sh check_templates_complete)
+  if is_android || grep -qsF 'ObLogger' "$AI/rules/code-practices.md" "$AI/rules/test-environment.md"
+  then TEMPLATE=android; else TEMPLATE=generic; fi
 fi
 if [ "$UPDATE" = 0 ] && [ -z "$TEMPLATE" ]; then
   if is_android; then

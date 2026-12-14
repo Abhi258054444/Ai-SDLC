@@ -650,6 +650,31 @@ check_init_managed_one_stamped() {
   if managed_is "$dir" generic rules/code-practices.md; then pass; else fail; fi
 }
 
+# pre-change android project whose module is not app/ (is_android fails): --update must keep android, read from
+# the existing unstamped .ai-sdlc files, not fall back to generic
+check_init_update_infers_android() {
+  local dir f ok=1
+  dir=$(mkfixture init_update_infers_android)
+  echo "include ':mobile'" > "$dir/settings.gradle"; mkdir -p "$dir/mobile"; touch "$dir/mobile/build.gradle"
+  cp -R "$REPO/templates/android/.ai-sdlc" "$dir/.ai-sdlc"
+  cp "$REPO/skills/sdlc-lifecycle/references/lifecycle-rules.md" "$dir/.ai-sdlc/lifecycle-rules.md"
+  bash "$INIT" --update "$dir" </dev/null >/dev/null 2>&1 || { fail "rc=$?"; return; }
+  for f in $MANAGED_RULES; do managed_is "$dir" android "$f" || { fail "$f switched away from android"; ok=0; }; done
+  [ "$ok" = 1 ] && pass
+}
+
+# spec 5.6: --update never overwrites the project-owned files, even when they were edited
+check_init_update_keeps_project_files() {
+  local dir ok=1
+  dir=$(mkinitfixture init_update_keeps_project_files)
+  echo 'PROFILE EDIT' >> "$dir/.ai-sdlc/profile.md"
+  echo 'TE EDIT' >> "$dir/.ai-sdlc/rules/test-environment.md"
+  bash "$INIT" --update "$dir" </dev/null >/dev/null 2>&1 || { fail "rc=$?"; return; }
+  grep -qxF 'PROFILE EDIT' "$dir/.ai-sdlc/profile.md" || { fail "profile.md overwritten"; ok=0; }
+  grep -qxF 'TE EDIT' "$dir/.ai-sdlc/rules/test-environment.md" || { fail "test-environment.md overwritten"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
 check_init_template_flag_vs_stamp() {
   local dir rc
   dir=$(mkinitfixture init_template_flag_vs_stamp)
