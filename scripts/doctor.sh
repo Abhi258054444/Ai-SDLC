@@ -9,7 +9,8 @@
 #                   are not checked or printed. Without it, every tool found is checked.
 # Output: one line per check, "PASS|FAIL|INFO <check>: <detail>". Exit 1 if any FAIL, 2 on a usage error.
 #
-# Project checks: git_repo, ai_sdlc_files, rules_stamp_current, agents_md_pointer, todo_user (INFO).
+# Project checks: git_repo, ai_sdlc_files, rules_stamp_current, managed_rules_current, agents_md_pointer,
+# todo_user (INFO); plugin_older_than_project (INFO) when a project stamp is newer than this plugin.
 # Tool checks (per tool found): superpowers_single_pinned, ai_sdlc_installed; adb / emulator (INFO).
 #
 # Tool CLIs: found on PATH (OpenCode also at /Applications/OpenCode.app/Contents/Resources/opencode-cli).
@@ -24,6 +25,9 @@ SP_VERSION="7.0.2"
 SP_OPENCODE_SPEC="superpowers@git+https://github.com/obra/superpowers.git#v$SP_VERSION"
 OPENCODE_APP_CLI="/Applications/OpenCode.app/Contents/Resources/opencode-cli"
 PROJECT_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/test-environment.md lifecycle-rules.md)
+MANAGED_FILES=(rules/code-practices.md rules/figma-check.md)
+# shellcheck source=version-lib.sh
+. "$PLUGIN_DIR/scripts/version-lib.sh"
 AGENTS_MARKER='<!-- ai-sdlc:start -->'
 
 PROJECT_ONLY=0
@@ -37,7 +41,7 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || usage_error "--tool needs a value"
       case "$2" in claude|opencode|antigravity) TOOL="$2" ;; *) usage_error "unknown tool '$2'" ;; esac
       shift ;;
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) usage_error "unknown option $1" ;;
     *) DIR="$1" ;;
   esac
@@ -81,11 +85,40 @@ else
   stamp=$(head -1 "$AI/lifecycle-rules.md" | sed -nE 's/^<!-- ai-sdlc lifecycle rules (v?[0-9][^ ]*) -->$/\1/p')
   if [ -z "$stamp" ]; then
     report FAIL rules_stamp_current "first line of .ai-sdlc/lifecycle-rules.md is not an ai-sdlc stamp (run sdlc-lifecycle init --update)"
-  elif [ "${stamp#v}" = "${PLUGIN_VERSION#v}" ]; then
-    report PASS rules_stamp_current "$stamp == plugin $PLUGIN_VERSION"
   else
-    report FAIL rules_stamp_current "project rules $stamp, plugin $PLUGIN_VERSION (run sdlc-lifecycle init --update)"
+    case "$(version_cmp "$stamp" "$PLUGIN_VERSION")" in
+      0) report PASS rules_stamp_current "$stamp == plugin $PLUGIN_VERSION" ;;
+      1) report INFO plugin_older_than_project \
+           ".ai-sdlc/lifecycle-rules.md $stamp is newer than plugin $PLUGIN_VERSION (update the ai-sdlc plugin in this tool)" ;;
+      *) report FAIL rules_stamp_current "project rules $stamp, plugin $PLUGIN_VERSION (run sdlc-lifecycle init --update)" ;;
+    esac
   fi
+fi
+
+# managed rule files: line-1 stamp must carry the plugin version (missing files are reported by ai_sdlc_files)
+present=0; behind=()
+for f in "${MANAGED_FILES[@]}"; do
+  [ -s "$AI/$f" ] || continue
+  present=$((present + 1))
+  mver=$(head -1 "$AI/$f" | sed -nE "s/$MANAGED_STAMP_RE.*/\\1/p")
+  if [ -z "$mver" ]; then
+    behind+=(".ai-sdlc/$f is not stamped")
+  elif [ -n "$PLUGIN_VERSION" ]; then
+    case "$(version_cmp "$mver" "$PLUGIN_VERSION")" in
+      -1) behind+=(".ai-sdlc/$f is v$mver") ;;
+      1) report INFO plugin_older_than_project \
+           ".ai-sdlc/$f v$mver is newer than plugin $PLUGIN_VERSION (update the ai-sdlc plugin in this tool)" ;;
+    esac
+  fi
+done
+if [ "$present" = 0 ]; then
+  report INFO managed_rules_current "skipped: files missing"
+elif [ -z "$PLUGIN_VERSION" ]; then
+  report FAIL managed_rules_current "cannot read version from $PLUGIN_DIR/.claude-plugin/plugin.json"
+elif [ "${#behind[@]}" -gt 0 ]; then
+  report FAIL managed_rules_current "$(printf '%s; ' "${behind[@]}")plugin $PLUGIN_VERSION (run sdlc-lifecycle init --update)"
+else
+  report PASS managed_rules_current "$present file(s) checked against plugin $PLUGIN_VERSION"
 fi
 
 if [ -f "$PROJECT/AGENTS.md" ] && grep -qF -- "$AGENTS_MARKER" "$PROJECT/AGENTS.md"; then

@@ -157,6 +157,21 @@ check_templates_complete() {
 
 DOCTOR="$REPO/scripts/doctor.sh"
 INIT="$REPO/scripts/init.sh"
+PLUGIN_VER=$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$REPO/.claude-plugin/plugin.json" | head -1)
+MANAGED_RULES="rules/code-practices.md rules/figma-check.md"
+
+# managed_stamp <set> [version]: the line-1 stamp init.sh writes into a managed rule file
+managed_stamp() {
+  echo "<!-- ai-sdlc managed rules v${2:-$PLUGIN_VER} $1: generated from the ai-sdlc plugin, do not edit; change it in the Ai-SDLC repo -->"
+}
+
+# stamp_managed <dir> <set> [version]: rewrite the project's managed rule files as stamp + templates/<set> body
+stamp_managed() {
+  local f
+  for f in $MANAGED_RULES; do
+    { managed_stamp "$2" "${3:-}"; cat "$REPO/templates/$2/.ai-sdlc/$f"; } > "$1/.ai-sdlc/$f"
+  done
+}
 
 # mkinitfixture <name> [stamp]: fixture with a complete .ai-sdlc/ (android templates + lifecycle-rules.md
 # whose stamp line is <stamp>, default the shipped one) and an AGENTS.md with the ai-sdlc marker
@@ -169,6 +184,7 @@ mkinitfixture() {
       > "$dir/.ai-sdlc/lifecycle-rules.md"
   fi
   printf '# Agents\n\n<!-- ai-sdlc:start -->\nai-sdlc block\n<!-- ai-sdlc:end -->\n' > "$dir/AGENTS.md"
+  stamp_managed "$dir" android "${2:+${2#v}}"
   echo "$dir"
 }
 
@@ -221,6 +237,59 @@ check_doctor_stamp_match() {
   dir=$(mkinitfixture doctor_stamp_match)
   out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
   if [ "$rc" = 0 ] && grep -q '^PASS rules_stamp_current' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+check_version_cmp() {
+  local a b want got ok=1
+  while read -r a b want; do
+    got=$( . "$REPO/scripts/version-lib.sh" 2>/dev/null && version_cmp "$a" "$b")
+    [ "$got" = "$want" ] || { fail "version_cmp $a $b = '$got', want $want"; ok=0; }
+  done <<'CASES'
+1.2.1 1.2.1 0
+v1.2.1 1.2.1 0
+1.2.0 1.2.1 -1
+1.10.0 1.9.9 1
+2.0.0 1.99.99 1
+v1.2.1-rc1 1.2.1 0
+1.2.1 v1.3.0 -1
+CASES
+  [ "$ok" = 1 ] && pass
+}
+
+check_doctor_managed_rules_pass() {
+  local dir out rc
+  dir=$(mkinitfixture doctor_managed_rules_pass)
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  if [ "$rc" = 0 ] && grep -q '^PASS managed_rules_current' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+check_doctor_managed_rules_old() {
+  local dir out rc line
+  dir=$(mkinitfixture doctor_managed_rules_old)
+  stamp_managed "$dir" android 0.9.0
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  line=$(grep '^FAIL managed_rules_current' <<<"$out")
+  if [ "$rc" = 1 ] && grep -qF 'rules/code-practices.md' <<<"$line" && grep -qF 'init --update' <<<"$line"
+  then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+check_doctor_managed_rules_unstamped() {
+  local dir out rc
+  dir=$(mkinitfixture doctor_managed_rules_unstamped)
+  cp "$REPO/templates/android/.ai-sdlc/rules/code-practices.md" "$REPO/templates/android/.ai-sdlc/rules/figma-check.md" \
+    "$dir/.ai-sdlc/rules/"
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL managed_rules_current' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
+}
+
+# project stamped by a newer plugin than this tool's: INFO, never FAIL
+check_doctor_plugin_older() {
+  local dir out rc n
+  dir=$(mkinitfixture doctor_plugin_older v9.0.0)
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  n=$(grep -c '^INFO plugin_older_than_project' <<<"$out")
+  if [ "$rc" = 0 ] && [ "$n" -ge 2 ] && grep -q 'lifecycle-rules.md' <<<"$out" && ! grep -q '^FAIL' <<<"$out"
+  then pass; else fail "rc=$rc n=$n"; echo "$out"; fi
 }
 
 # fake CLIs: claude reports a correct pinned setup, agy fails; --tool claude must ignore agy
