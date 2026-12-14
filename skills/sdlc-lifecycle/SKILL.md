@@ -108,7 +108,8 @@ re-record `START`.
    repeat this step), `git reset --soft START`,
    unstage `docs/superpowers/`; no push.
 8. **Close.** Write `QA: complete (P pass, B blocked, K parked; rounds used R)` to the fix ledger. The final
-   message lists the `ESC-nn` id, the `TC-Ann` added, the rounds used and the debug-mode root cause, if any.
+   message lists the `ESC-nn` id, the `TC-Ann` added, the rounds used, the debug-mode root cause (if any), the
+   parked items, the blocked TCs and the path of `docs/superpowers/qa/<feature>/qa-report.html`.
 
 ## init
 

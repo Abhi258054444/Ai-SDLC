@@ -1212,6 +1212,7 @@ check_qa_report_bad_line() {
   [ "$rc" = 0 ] || { fail "exit $rc"; ok=0; }
   echo "$err" | grep -q 'qa-report: skipped line 8:' || { fail "no skipped line 8"; ok=0; }
   echo "$err" | grep -q 'qa-report: skipped line 9:' || { fail "no skipped line 9"; ok=0; }
+  echo "$err" | grep -q 'qa-report: skipped line 17: round not a number' || { fail "no skipped line 17"; ok=0; }
   [ "$ok" = 1 ] && pass
 }
 

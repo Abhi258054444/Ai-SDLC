@@ -13,11 +13,12 @@ You are the QA runner for the feature [FEATURE], round [N]. You run test cases o
 - Visual comparison rules: .ai-sdlc/rules/figma-check.md (follow FC-06...FC-14)
 - Environment: .ai-sdlc/rules/test-environment.md
 - Round: [N]
-- Ids to run: [IDS_TO_RETEST]: either `all` (round 1, and a full re-run in any round) = every TC + every QA-nn +
-  every AR-nn, or an id list built by the main agent (failed + blocked + ids on screens or files the fix diff
-  touched; may include QA-nn and AR-nn). Run exactly that set and nothing else.
+- Ids to run: [IDS_TO_RETEST]: either `all` (round 1, and a full re-run in any round) = every TC + every standing
+  check QA-13…QA-18 + every AR-nn, or an id list built by the main agent (failed + blocked + ids on screens or
+  files the fix diff touched; may include standing checks and AR-nn). QA-01…QA-12 are how you work, not checks:
+  they get no result lines. Run exactly that set and nothing else.
 - Device: [DEVICE_NAME] (phone or tablet) and [DEVICE_SERIAL]; always pass the serial to adb. You are dispatched
-  once per device: run only the ids in your set whose devices include [DEVICE_NAME] (QA-nn and AR-nn standing checks
+  once per device: run only the ids in your set whose devices include [DEVICE_NAME] (standing checks QA-13…QA-18 and AR-nn
   run on each device dispatch). The phone dispatch comes first; the main agent then swaps emulators (one at a time,
   TE-05) and dispatches the tablet run.
 - Build: before this dispatch the main agent built and installed the current debug build and checked the device
@@ -32,7 +33,7 @@ Follow QA-01...QA-18 in qa-check.md; they define evidence, verdicts, recording a
    figma/<node id with ":" replaced by "-">.png (100:1 -> figma/100-1.png) if the file is missing. The result
    line's `figma` field carries the node id.
 2. Run every id in your set, for your device, in id order (all of them before reporting; never stop at the first
-   failure): TCs, then the standing checks (QA-nn) and regression cases (AR-nn) that are in the set.
+   failure): TCs, then the standing checks (QA-13…QA-18) and regression cases (AR-nn) that are in the set.
 3. Per id, write evidence under docs/superpowers/qa/[FEATURE]/ at the QA-06 paths:
    videos/<id>-[DEVICE_NAME]-r[N].mp4, shots/<id>-[DEVICE_NAME]-r[N].png, logs/<id>-[DEVICE_NAME]-r[N].log (only
    matching lines).

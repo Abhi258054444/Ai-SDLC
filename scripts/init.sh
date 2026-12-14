@@ -8,8 +8,7 @@
 #               else generic with --yes; else exit 2.
 #   --update    refresh lifecycle-rules.md, the AGENTS.md block and the plugin-managed rule files, and create
 #               missing project files; never overwrites profile.md, rules/test-environment.md, qa-cases.md or
-#               qa-log.md. The template set
-#               comes from the managed files' stamp (else android when the project or its .ai-sdlc files look like one, else generic)
+#               qa-log.md. The template set comes from the managed files' stamp (else android when the project or its .ai-sdlc files look like one, else generic)
 #   --yes       never ask; an undecided template becomes generic
 #
 # What it writes:

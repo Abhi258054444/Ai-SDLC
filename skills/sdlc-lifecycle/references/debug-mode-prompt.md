@@ -27,6 +27,9 @@ debug mode: evidence first, no guessing.
 3. Build a debug build, run `logcat -c`, reproduce the exact TC steps by replaying flows/[ISSUE-ID].sh (record it),
    then save the filtered logcat to docs/superpowers/qa/[FEATURE]/logs/[ISSUE-ID]-r[N].log.
    For a UI issue also run `uiautomator dump` and read the view tree (real sizes, padding, drawables).
+   Not an Android project: use the project's log/console output and log command named in .ai-sdlc/profile.md or
+   .ai-sdlc/rules/test-environment.md instead of logcat, and its UI inspection tool (if one is named) instead of
+   uiautomator.
 4. Write the root cause, quoting the log lines or view-tree lines that prove it, to
    docs/superpowers/qa/[FEATURE]/logs/[ISSUE-ID]-root-cause.md together with the log excerpt.
    If the logs do not prove a cause, add more logs and repeat step 3; do not fix on a hunch.

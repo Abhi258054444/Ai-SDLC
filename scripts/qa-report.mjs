@@ -53,11 +53,16 @@ function parseResults(text) {
         return;
       }
     }
+    const round = Number(obj.round);
+    if (!Number.isInteger(round) || round < 1) {
+      console.error('qa-report: skipped line ' + n + ': round not a number');
+      return;
+    }
     if (!STATUSES.includes(obj.status)) {
       console.error('qa-report: skipped line ' + n + ': unknown status ' + JSON.stringify(String(obj.status)));
       return;
     }
-    rows.push({ ...obj, id: String(obj.id), device: String(obj.device), round: Number(obj.round), line: n });
+    rows.push({ ...obj, id: String(obj.id), device: String(obj.device), round, line: n });
   });
   return rows;
 }

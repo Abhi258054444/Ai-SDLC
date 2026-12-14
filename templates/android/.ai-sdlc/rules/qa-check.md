@@ -3,7 +3,7 @@
 Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
 
 ## Run
-- **QA-01** Run every approved TC, every QA-nn standing check and every `AR-nn` in `.ai-sdlc/qa-cases.md` before reporting; never stop at the first failure.
+- **QA-01** Run every approved TC, every standing check QA-13…QA-18 and every `AR-nn` in `.ai-sdlc/qa-cases.md` before reporting; never stop at the first failure.
 - **QA-02** TCs in id order on the phone, then the tablet-marked TCs on the tablet; one emulator/device at a time (test-environment TE-05).
 - **QA-03** A TC whose `Depends on` failed is `blocked`, not `fail`; app won't install or crashes at launch → every TC `blocked`, the round ends.
 - **QA-04** QA checks what the app sends, shows and stores; it never judges live AI/remote output quality. `parked-by-design` TCs are listed with who tests them.

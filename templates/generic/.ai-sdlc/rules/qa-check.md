@@ -3,7 +3,7 @@
 Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
 
 ## Run
-- **QA-01** Run every approved TC, every QA-nn standing check and every `AR-nn` in `.ai-sdlc/qa-cases.md` before reporting; never stop at the first failure.
+- **QA-01** Run every approved TC, every standing check QA-13…QA-18 and every `AR-nn` in `.ai-sdlc/qa-cases.md` before reporting; never stop at the first failure.
 - **QA-02** TCs in id order on the first device or viewport `test-environment.md` names, then the TCs marked for the others on each of them; one device at a time (test-environment TE-05).
 - **QA-03** A TC whose `Depends on` failed is `blocked`, not `fail`; app won't install or crashes at launch → every TC `blocked`, the round ends.
 - **QA-04** QA checks what the app sends, shows and stores; it never judges live AI/remote output quality. `parked-by-design` TCs are listed with who tests them.
@@ -23,7 +23,7 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 ## Standing checks
 - **QA-13** Every flow's request or stored data carries every input the spec's Testable behaviours list for it (check the request log line).
 - **QA-14** Files one screen hands to the next still exist when the next screen uses them (its startup, reset/clear and teardown cleanup).
-- **QA-15** Bottom sheets and dialogs: one rounded shape (never double-rounded), system navigation bar colour matches the sheet with visible buttons, no extra gap above the navigation bar, CTA reachable with the keyboard open.
-- **QA-16** Touch feedback (ripple/highlight) is clipped to the item's shape.
+- **QA-15** Bottom sheets and dialogs: one rounded shape (never double-rounded), the platform's bottom system bar colour matches the sheet with its controls visible, no extra gap above the bottom system bar, CTA reachable with the keyboard open.
+- **QA-16** Touch/press feedback is clipped to the item's shape.
 - **QA-17** Text inputs: cursor and hint are visible against the field background.
 - **QA-18** Composite CTAs and grid/list cards: label, icon and badge alignment and thumbnail-to-card ratio match Figma (FC-12).

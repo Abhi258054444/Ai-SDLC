@@ -131,7 +131,7 @@ After the whole-branch review, the lifecycle tests the feature on real emulators
 
 **What you approve at Gate 2:** the plan and the test cases. The test cases are written by a fresh QA-author agent, before any code, from the design doc, Figma frames and API docs only.
 
-**The loop:** the QA agent runs every test case (TC), the standing checks (`QA-nn`) and the app regression cases (`AR-nn`), on the phone first and then the tablet (one emulator at a time), recording a video, a screenshot and a log per test case per device. All failures of a round go to one fix agent, then a scoped review, then QA re-tests them. Maximum 10 rounds. When every P1/P2 case passes, QA does one full re-run. Items still open at round 10 are parked and listed for you.
+**The loop:** the QA agent runs every test case (TC), the standing checks (`QA-13`…`QA-18`) and the app regression cases (`AR-nn`), on the phone first and then the tablet (one emulator at a time), recording a video, a screenshot and a log per test case per device. All failures of a round go to one fix agent, then a scoped review, then QA re-tests them. Maximum 10 rounds. When every P1/P2 case passes, QA does one full re-run. Items still open at round 10 are parked and listed for you.
 
 **Debug mode:** an issue reopened twice switches to debug mode: capture logcat first, reproduce, read the log, find the root cause, then fix.
 
