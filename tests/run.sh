@@ -113,8 +113,24 @@ check_skill_modes() {
 check_tool_notes() {
   local f="$REPO/skills/sdlc-lifecycle/references/tool-notes.md" w ok=1
   [ -f "$f" ] || { fail "missing $f"; return; }
-  for w in 'Claude Code' 'OpenCode' 'Antigravity' 'superpowers:<name>' 'task artifact'; do
+  for w in 'Claude Code' 'OpenCode' 'Antigravity' 'superpowers:<name>' 'task artifact' 'Device driving for QA' 'invoke_subagent'; do
     grep -qF -- "$w" "$f" || { fail "missing: $w"; ok=0; }
+  done
+  [ "$ok" = 1 ] && pass
+}
+
+check_qa_prompts() {
+  local d="$REPO/skills/sdlc-lifecycle/references" f w ok=1 spec
+  for spec in 'qa-author-prompt.md|Testable behaviours|never|implementer|coverage' \
+              'qa-runner-prompt.md|qa-results.jsonl|QA-01|flows/' \
+              'debug-mode-prompt.md|[SDLC_DIAG]|uiautomator dump|systematic-debugging|root cause'; do
+    f="$d/${spec%%|*}"; spec="${spec#*|}"
+    [ -f "$f" ] || { fail "missing $f"; ok=0; continue; }
+    while [ -n "$spec" ]; do
+      w="${spec%%|*}"
+      grep -qF -- "$w" "$f" || { fail "$f missing: $w"; ok=0; }
+      case "$spec" in *'|'*) spec="${spec#*|}" ;; *) spec="" ;; esac
+    done
   done
   [ "$ok" = 1 ] && pass
 }

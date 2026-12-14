@@ -55,6 +55,16 @@ Superpowers 7.0.2 maps its actions per tool; use its mapping rather than a copy 
 The ledger (`<project>/.superpowers/sdd/<plan>/progress.md`) is a plain file in the project in every tool; it, not
 the tool's todo list, is what `resume` reads.
 
+## Device driving for QA
+
+The QA agent (`references/qa-runner-prompt.md`) needs adb and an emulator.
+
+- **Claude Code** and **OpenCode**: the QA agent drives adb and the emulator itself.
+- **Antigravity**: if the `invoke_subagent` (`self`) subagent can run adb and emulator commands, the QA agent drives
+  them itself, as above. If it cannot, the QA agent writes `flows/<id>.sh` for each TC; the main agent runs them
+  (recording, screenshot and logs into the QA-06 paths); a second QA dispatch then judges that evidence.
+  Verdicts always come from the QA agent, never from the main agent.
+
 ## Project instructions
 
 All three tools load the project's `AGENTS.md`, where `init` adds the block that points to

@@ -62,6 +62,7 @@ Use `android-cli` (`android run`, `android layout --pretty`, `android screen cap
      > .superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log
    ```
 4. Read `.superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log` to confirm exact root cause empirically, apply fix, replay exact steps, verify fix in fresh logs, and strip temporary diagnostic log lines (keep permanent `ObLogger.e` checks).
+5. An issue reopened twice runs in the lifecycle's debug mode (`skills/sdlc-lifecycle/references/debug-mode-prompt.md`), which uses this workflow with `[SDLC_DIAG]` logs.
 
 ### 2. Device Runs for the Visual Check
 1. **Use Virtual Emulators & Always Pass `--serial`:** Run on the phone and tablet emulators listed in `.ai-sdlc/rules/test-environment.md` (`"$ADB" devices -l`); always pass `--serial <serial>` to `agent-device` and `adb -s <serial>` (never naked `adb` when multiple emulators are running).
@@ -90,5 +91,6 @@ Use `android-cli` (`android run`, `android layout --pretty`, `android screen cap
 ## Verification Checklist
 - [ ] Target serial `-s <serial>` (Phone + Tablet separately) verified via `adb devices -l` with state `device`.
 - [ ] All captured logs saved under `.superpowers/sdd/<plan>/logs/` and screenshots under `.superpowers/sdd/<plan>/screenshots/`.
+- [ ] QA evidence for lifecycle QA runs is saved at the QA-06 paths: `docs/superpowers/qa/<feature>/videos|shots|logs/<id>-<device>-r<N>.*`.
 - [ ] Non-zero test failure detection verified for any `am instrument -w -r` command.
 - [ ] Device display (`wm`), animation scales, dark mode, and connectivity settings restored after test run.

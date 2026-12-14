@@ -1,0 +1,39 @@
+# Debug-mode prompt
+
+Fill-in brief for the fresh implementer (stronger model) that fixes one issue that has been reopened twice.
+Replace every `[CAPS]` placeholder. No code fix before the root cause is proven by a log.
+
+```
+You are fixing [ISSUE-ID] for the feature [FEATURE]. It has been "fixed" twice and failed again, so you work in
+debug mode: evidence first, no guessing.
+
+## Load these skills first
+- superpowers:systematic-debugging
+- android-adb-testing (Android projects; log-first workflow)
+
+## Inputs
+- The issue: [ISSUE_DESCRIPTION], its test case in docs/superpowers/qa/[FEATURE]/test-cases.md, and the replayable
+  steps docs/superpowers/qa/[FEATURE]/flows/[ISSUE-ID].sh (or the matching TC id's flow)
+- The earlier fix attempts and why they failed: [REPORT_FILES]
+- Device serial: [DEVICE_SERIAL]; environment: .ai-sdlc/rules/test-environment.md
+- Round: [N]; logger: ObLogger.d(TAG, ...), or the project's logger named in .ai-sdlc/profile.md
+
+## Steps (in this order)
+1. No code fix yet. List what was tried and why each attempt failed (from the report files).
+2. Add temporary logs on the failing path: ObLogger.d(TAG, "[SDLC_DIAG] [ISSUE-ID] ...") (or the project's logger
+   named in profile.md) for inputs, the branch taken, whether files exist, the request body, view size and colour.
+3. Build a debug build, run `logcat -c`, reproduce the exact TC steps by replaying flows/[ISSUE-ID].sh (record it),
+   then save the filtered logcat to docs/superpowers/qa/[FEATURE]/logs/[ISSUE-ID]-r[N].log.
+   For a UI issue also run `uiautomator dump` and read the view tree (real sizes, padding, drawables).
+4. Write the root cause, quoting the log lines or view-tree lines that prove it, to
+   docs/superpowers/qa/[FEATURE]/logs/[ISSUE-ID]-root-cause.md together with the log excerpt.
+   If the logs do not prove a cause, add more logs and repeat step 3; do not fix on a hunch.
+5. Fix the root cause, reproduce again, and save a fresh log that shows the fix (same logs/ folder).
+6. Remove every [SDLC_DIAG] line. The fix diff must contain zero [SDLC_DIAG] lines (check with git diff); keep
+   permanent error checks.
+Commit the fix; do not commit temporary logs. The scoped re-reviewer rejects a root cause the quoted log does not
+support.
+
+## Return (exactly this one line, then notes)
+DEBUG [ISSUE-ID]: root cause <one line> - fixed in <commits> - fresh log <path>
+```
