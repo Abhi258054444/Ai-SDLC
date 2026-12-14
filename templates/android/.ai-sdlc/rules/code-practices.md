@@ -10,7 +10,7 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 - **CP-01** Strings, colours, dimens and styles live in `res/values*`; no hardcoded user-visible text or magic numbers in Java/XML.
 - **CP-02** Phone and tablet (`*Tab`, `sw600dp`) share one logic/helper class; no logic copied between them.
 - **CP-03** Tool-specific behaviour goes through the project's tool enum (switch getters with a `default`, see CP-22), not `if (tool == X)` in screens.
-- **CP-04** Before adding a new Fragment/Adapter/BottomSheet, helper, POJO, or `SessionManager` key, grep the codebase for existing hosts and any API payload/response field names (`@SerializedName`) to find existing POJOs, `*ApiHelper` callers, and `SessionManager` persistence paths; reuse what exists and record in the design what was considered and why it was or wasn't reused.
+- **CP-04** Before adding a new Fragment/Adapter/BottomSheet, helper, POJO, `SessionManager` key, or drawable/style (`ic_*`, `*cursor*`, `*ripple*`, `*BSD*`), grep the codebase for existing hosts, drawables, and API payload/response field names (`@SerializedName`) to find existing POJOs, `*ApiHelper` callers, `SessionManager` persistence paths, and reusable UI assets; reuse what exists and record in the design what was considered and why it was or wasn't reused. When passing local file paths into an existing/shared host screen, trace every startup, reset (`Clear All`), cache, and teardown cleanup on that host to verify it never deletes active upstream files before consumption or while the upstream screen remains on the back stack.
 - **CP-05** Every new public method, enum getter and `Extras` key has at least one production caller (grep proof in the review).
 
 ## Logging and errors
@@ -19,9 +19,12 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 - **CP-08** No Bearer tokens, API keys or secrets in logs; temporary diagnostic logs are removed before the task ends.
 
 ## Screens
-- **CP-09** Every new screen applies system-bar and IME insets the way the project does (see the app profile).
-- **CP-10** Text uses the project's own `@font/*` families and weights from Figma; no substitutes.
-- **CP-11** Icons and images are project drawables exported from Figma (including any parent container fill, stroke, and corner radius); no `@android:drawable/*` and no remote Figma URLs.
+- **CP-09** Every new screen, dialog, and bottom sheet applies system-bar and IME insets the way the project does (see the app profile):
+  - When a `BottomSheetDialogFragment` or `DialogFragment` draws its own rounded root background, its dialog `bottomSheetStyle`/container background must be `@android:color/transparent` so two rounded layers never stack.
+  - Dark dialogs and dark bottom sheets must match navigation bar color and light button appearance (`setAppearanceLightNavigationBars(false)`) across both 3-button and gesture navigation bars.
+  - Never add duplicate `navigationBars()`/`ime()` bottom inset padding on top of a dialog/sheet root whose window already insets above the bar; verify both keyboard-open and keyboard-closed states.
+- **CP-10** Text uses the project's own `@font/*` families, weights, and exact Figma hex shades (including softer secondary off-white labels vs pure `#FFFFFF`); size/weight side-by-side pills to fit labels without clipping on narrow screens or scaled fonts. Every `EditText` on a dark or colored fill must set a high-contrast `android:textCursorDrawable`.
+- **CP-11** Icons and images are project drawables exported from Figma (including any parent container fill, stroke/gradient border, and corner radius), preserving multi-alpha vector paths without flat `app:tint` washout; no `@android:drawable/*` and no remote Figma URLs. Touch feedback must match container shape: never apply oval/borderless ripples to rounded-rectangle views (cards, pills, boxes, CTAs)—use `<ripple>` drawables with `<item android:id="@android:id/mask">` matching the container's exact corner radius and surface luminance (light ripple on dark fills, dark ripple on light fills); reserve oval ripples for circular buttons.
 - **CP-12** Tap targets that start async/API work, submit, or navigate/finish screens (`startActivity`, `finish`, API calls) have a double-tap guard; never apply a cooldown guard to in-screen controls (`ViewPager`/`ViewPager2` paging, tab switches, chip/option toggles).
 - **CP-13** Back handling follows the project's `OnBackPressedCallback` pattern.
 

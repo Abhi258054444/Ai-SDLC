@@ -9,7 +9,7 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 - **CP-01** User-visible text, colours, sizes and styles live in the project's resource/theme/translation files; no hardcoded user-visible text or magic numbers in code or markup.
 - **CP-02** Variants of one screen (phone/tablet, mobile/desktop) share one logic/helper module; no logic copied between them.
 - **CP-03** Type-specific behaviour goes through the project's type enum or registry (see CP-22), not `if (type == X)` in screens.
-- **CP-04** Before adding a new screen, component, dialog, helper, model, or storage key, search the codebase for existing hosts and any API payload/response field names to find existing models, API helpers, and persistence paths; reuse what exists and record in the design what was considered and why it was or wasn't reused.
+- **CP-04** Before adding a new screen, component, dialog, helper, model, storage key, or UI asset/style (icons, cursors, ripples, dialog themes), search the codebase for existing hosts, reusable UI assets, and any API payload/response field names to find existing models, API helpers, and persistence paths; reuse what exists and record in the design what was considered and why it was or wasn't reused. When passing local file paths/handles into an existing or downstream host, trace every startup, reset, cache, and teardown cleanup on that host to verify it never deletes upstream files before consumption or while the upstream screen remains in history.
 - **CP-05** Every new public function, enum/registry accessor and key constant has at least one production caller (grep proof in the review).
 
 ## Logging and errors
@@ -18,9 +18,11 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 - **CP-08** No bearer tokens, API keys or secrets in logs; temporary diagnostic logs are removed before the task ends.
 
 ## Screens
-- **CP-09** Every new screen applies safe-area, system-bar and keyboard insets the way the project does (see the profile).
-- **CP-10** Text uses the project's own font families and weights from Figma; no substitutes.
-- **CP-11** Icons and images are project assets exported from Figma (including any parent container fill, stroke, and corner radius); no platform stock icons and no remote Figma URLs.
+- **CP-09** Every new screen, dialog, and sheet applies safe-area, system-bar, and keyboard insets the way the project does (see the profile):
+  - When a modal sheet/dialog draws its own rounded container background, keep its host wrapper transparent so two rounded corners do not layer.
+  - Dark sheets/dialogs must set matching bottom/navigation bar color and contrasting light system controls, without stacking duplicate bottom inset padding that leaves dead space below a fixed CTA.
+- **CP-10** Text uses the project's own font families, weights, and exact Figma colour shades (distinguishing muted/off-white labels from pure white); size side-by-side chips/pills so labels never clip on narrow viewports or scaled fonts. Editable inputs on dark or coloured fills must set an explicit high-contrast caret/cursor colour.
+- **CP-11** Icons and images are project assets exported from Figma (including any parent container fill, stroke/gradient border, and corner radius), preserving multi-opacity paths/layers; no platform stock icons and no remote Figma URLs. Touch/hover feedback must be clipped to each view's exact corner shape (no square/oval highlight bleed on rounded cards, pills, boxes, or CTAs).
 - **CP-12** Controls that start async/API work, submit, or navigate/close screens have a double-tap/double-submit guard; never apply a cooldown guard to in-screen controls (carousel/pager steps, tab switches, chip/option toggles).
 - **CP-13** Back/navigation handling follows the project's pattern.
 
