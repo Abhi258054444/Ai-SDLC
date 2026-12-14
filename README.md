@@ -2,7 +2,7 @@
 
 An installable AI-native software development lifecycle plugin for **Claude Code**, **OpenCode**, and **Antigravity**, built on [superpowers](https://github.com/obra/superpowers) (pinned at `v7.0.2`).
 
-It packages the `sdlc-lifecycle` skill (with 12 lifecycle rules covering brainstorming, planning, subagent-driven implementation, visual checks, and clean local finishing), Android testing skills and architecture reference, and per-project templates (`.ai-sdlc/`).
+It packages the `sdlc-lifecycle` skill (with 15 lifecycle rules covering brainstorming, planning, subagent-driven implementation, visual checks, a QA stage, and clean local finishing), Android testing skills and architecture reference, and per-project templates (`.ai-sdlc/`).
 
 ## Install
 
@@ -83,7 +83,7 @@ What happens:
 1. **Start checks:** runs `doctor.sh --tool <current tool>` (verifies pinned `superpowers` `7.0.2`, `ai-sdlc`, and `.ai-sdlc/` with a current `lifecycle-rules.md` stamp) and reads `.ai-sdlc/` project files.
 2. **Clean repo check:** if tracked files have uncommitted changes, stops and lets you choose to build on top (isolating pre-existing paths), commit first, or use a separate worktree.
 3. **Branch:** records the current branch as the base and switches to `feature/<short-topic>` in place.
-4. **Lifecycle:** runs `brainstorming` (Gate 1: design doc approval, mapping Figma frames first) → `writing-plans` (Gate 2: plan approval, adding visual-check steps to UI tasks) → `subagent-driven-development` (runs all tasks without asking, parks blockers in the ledger) → `finishing-a-development-branch` (runs tests, creates `backup/<branch>-<short-sha>`, soft-resets to the base branch, and unstages `docs/superpowers/` so you review one clean local code-only change set).
+4. **Lifecycle:** runs `brainstorming` (Gate 1: design doc approval, mapping Figma frames first) → `writing-plans` (Gate 2: plan and test-case approval, adding visual-check steps to UI tasks) → `subagent-driven-development` (runs all tasks without asking, parks blockers in the ledger) → QA run and fix loop (see **QA and fix mode**) → `finishing-a-development-branch` (runs tests, creates `backup/<branch>-<short-sha>`, soft-resets to the base branch, and unstages `docs/superpowers/` so you review one clean local code-only change set).
 
 ## Resume
 
@@ -113,6 +113,40 @@ What `init.sh` does:
 
 Review any `TODO(user):` lines printed at the end, fill them in, verify with `doctor`, and commit `.ai-sdlc/` and `AGENTS.md` (plus `CLAUDE.md` if modified) to your project repo.
 
+## QA and fix mode
+
+After the whole-branch review, the lifecycle tests the feature on real emulators before finishing. Phases:
+
+1. Start checks (also reads `qa-check.md` and `qa-cases.md`)
+2. Brainstorm and design (Gate 1; the design doc gets a "Testable behaviours" section)
+3. Plan and test cases (Gate 2)
+4. Subagent-driven-development setup
+5. Build each task (with per-task visual checks)
+6. Final whole-branch review
+7. QA run and QA fix loop
+8. Final verification (unit tests, build, lint on the post-QA code)
+9. QA report
+10. Finishing (the workspace is deleted only after `QA: complete`)
+11. You test it; use `fix` mode for anything missed, then `learn`
+
+**What you approve at Gate 2:** the plan and the test cases. The test cases are written by a fresh QA-author agent, before any code, from the design doc, Figma frames and API docs only.
+
+**The loop:** the QA agent runs every test case (TC), the standing checks (`QA-nn`) and the app regression cases (`AR-nn`), on the phone first and then the tablet (one emulator at a time), recording a video, a screenshot and a log per test case per device. All failures of a round go to one fix agent, then a scoped review, then QA re-tests them. Maximum 10 rounds. When every P1/P2 case passes, QA does one full re-run. Items still open at round 10 are parked and listed for you.
+
+**Debug mode:** an issue reopened twice switches to debug mode: capture logcat first, reproduce, read the log, find the root cause, then fix.
+
+**Report:** `docs/superpowers/qa/<feature>/qa-report.html`, built by a script with no model tokens (needs `node`):
+
+```bash
+bash /path/to/Ai-SDLC/scripts/qa-report.sh docs/superpowers/qa/<feature>
+```
+
+Open the file locally in your browser. Videos sit next to it in `videos/`, and the Figma reference images in `figma/`.
+
+**`fix` mode:** when you find a problem after handoff, run `sdlc-lifecycle fix "<issue>"` (Claude Code: `/ai-sdlc:sdlc-lifecycle fix "<issue>"`; screenshots or video welcome). It logs an `ESC-nn` entry in `.ai-sdlc/qa-log.md`, adds a `TC-Ann` test case if none covers the issue, runs the same fix and QA loop, and ends with the feature staged again for your review (nothing is pushed). Saying "still same issue" counts as a reopen, so two of them trigger debug mode.
+
+**`learn` and `qa-log.md`:** `sdlc-lifecycle learn` reads the unresolved `qa-log.md` entries and turns each into a `QA-nn` standing check (in this plugin), an `AR-nn` regression case (in the project's `.ai-sdlc/qa-cases.md`), or a note in that feature's design doc.
+
 ## New teammate
 
 If your team's repository already has `.ai-sdlc/` and `AGENTS.md` committed:
@@ -130,5 +164,5 @@ If your team's repository already has `.ai-sdlc/` and `AGENTS.md` committed:
 Use `sdlc-lifecycle learn [what was missed]` after fixing a missed check to generalize it, check for rule conflicts, and propose where to put it (asks before editing):
 
 - **Facts about one app** (test/build commands, devices, app profile): edit `<project>/.ai-sdlc/rules/test-environment.md` or `<project>/.ai-sdlc/profile.md` and commit them in that project's repository. There are no project-only rules: `code-practices.md` and `figma-check.md` are plugin-managed.
-- **For all projects** (the 12 lifecycle rules, templates, `sdlc-lifecycle` or Android skills): edit this `Ai-SDLC` repository (`skills/sdlc-lifecycle/references/lifecycle-rules.md`, `templates/`, or `skills/`), release a new version (see [UPGRADE.md](UPGRADE.md)), and run `sdlc-lifecycle init --update` (or `bash <plugin>/scripts/init.sh --update`) in each project. Never edit `<project>/.ai-sdlc/lifecycle-rules.md`, `rules/code-practices.md` or `rules/figma-check.md` by hand — `init --update` overwrites them from the plugin.
+- **For all projects** (the 15 lifecycle rules, templates, `sdlc-lifecycle` or Android skills): edit this `Ai-SDLC` repository (`skills/sdlc-lifecycle/references/lifecycle-rules.md`, `templates/`, or `skills/`), release a new version (see [UPGRADE.md](UPGRADE.md)), and run `sdlc-lifecycle init --update` (or `bash <plugin>/scripts/init.sh --update`) in each project. Never edit `<project>/.ai-sdlc/lifecycle-rules.md`, `rules/code-practices.md` or `rules/figma-check.md` by hand — `init --update` overwrites them from the plugin.
 - **For one feature only**: record feature-specific decisions in that feature's design doc rather than in rule files.

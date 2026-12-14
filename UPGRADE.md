@@ -115,9 +115,9 @@ From inside each project that uses `ai-sdlc`, run:
   bash /path/to/Ai-SDLC/scripts/init.sh --update
   ```
 
-`init.sh --update` refreshes `.ai-sdlc/lifecycle-rules.md` (with the new version stamp), the plugin-managed `.ai-sdlc/rules/code-practices.md` and `.ai-sdlc/rules/figma-check.md` (stamped `<!-- ai-sdlc managed rules v<version> <set>: ... -->` on line 1), and the `<!-- ai-sdlc:start -->` ... `<!-- ai-sdlc:end -->` block in `AGENTS.md`, and creates any missing project file. It never overwrites `.ai-sdlc/profile.md` or `.ai-sdlc/rules/test-environment.md`, and never downgrades a file stamped by a newer plugin.
+`init.sh --update` refreshes `.ai-sdlc/lifecycle-rules.md` (with the new version stamp), the plugin-managed `.ai-sdlc/rules/code-practices.md` and `.ai-sdlc/rules/figma-check.md` (stamped `<!-- ai-sdlc managed rules v<version> <set>: ... -->` on line 1), the plugin-managed `.ai-sdlc/rules/qa-check.md` (the standing QA checks), and the `<!-- ai-sdlc:start -->` ... `<!-- ai-sdlc:end -->` block in `AGENTS.md`, and creates any missing project file, including `.ai-sdlc/qa-cases.md` (app regression cases) and `.ai-sdlc/qa-log.md` (issues found after handoff). It never overwrites `.ai-sdlc/profile.md` or `.ai-sdlc/rules/test-environment.md`, and never downgrades a file stamped by a newer plugin.
 
-Finally, verify everything passes and commit the refreshed `.ai-sdlc/` files (and `AGENTS.md` if updated) in the project repo; `git diff .ai-sdlc` shows which rules changed:
+Commit `.ai-sdlc/` afterwards so the new QA files are tracked. `doctor` also reports `node`, which the QA report script needs. Finally, verify everything passes and commit the refreshed `.ai-sdlc/` files (and `AGENTS.md` if updated) in the project repo; `git diff .ai-sdlc` shows which rules changed:
 
 ```bash
 bash /path/to/Ai-SDLC/scripts/doctor.sh

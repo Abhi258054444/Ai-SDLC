@@ -1262,8 +1262,14 @@ check_docs_present() {
   [ -s "$r" ] || { fail "missing $r"; ok=0; }
   [ -s "$u" ] || { fail "missing $u"; ok=0; }
   [ "$ok" = 1 ] || return
-  for h in 'Install' 'Start a feature' 'Resume' 'Set up a project' 'New teammate' 'Where to change rules'; do
+  for h in 'Install' 'Start a feature' 'Resume' 'Set up a project' 'QA and fix mode' 'New teammate' 'Where to change rules'; do
     grep -qxF "## $h" "$r" || { fail "README.md missing section: ## $h"; ok=0; }
+  done
+  for w in 'sdlc-lifecycle fix' 'qa-report.html'; do
+    grep -qF -- "$w" "$r" || { fail "README.md missing: $w"; ok=0; }
+  done
+  for w in 'qa-check.md' 'qa-log.md'; do
+    grep -qF -- "$w" "$u" || { fail "UPGRADE.md missing: $w"; ok=0; }
   done
   install_sec=$(awk '/^## Install$/{in_sec=1; next} /^## /{in_sec=0} in_sec{print}' "$r")
   for w in 'Claude Code' 'OpenCode' 'Antigravity'; do
