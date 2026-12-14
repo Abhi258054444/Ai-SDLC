@@ -67,7 +67,8 @@ Argument: `resume`, `init`, `doctor`, `learn` or `fix` → that mode. Anything e
 1. Run the start checks.
 2. Find the unfinished ledgers: `<project>/.superpowers/sdd/*/progress.md` whose plan still has a task, the final
    review, QA or finishing without a `complete` line; a ledger is unfinished while it lacks `QA: complete`.
-   `fix` ledgers (`*-fix/progress.md`) are resumed in `fix` mode. Take the newest; if more than one is unfinished, ask which.
+   `fix` ledgers (`*-fix-*/progress.md`, one per fix run) without `QA: complete` are resumed in `fix` mode. Take
+   the newest; if more than one is unfinished, ask which.
    The ledger's first line names the plan.
 3. Follow superpowers:subagent-driven-development's resume rules: tasks with a `Task N: complete` line are done;
    continue at the first task without one. Never redo completed work. Keep the commit trailer the earlier tasks
@@ -84,20 +85,26 @@ re-record `START`.
 1. **Start checks** as above, but rule 12's clean-project check is skipped except for the user's own unstaged or
    unrelated edits, which are not the staged feature (rule 15). Find the feature the issue belongs to (its spec,
    plan and `docs/superpowers/qa/<feature>/`); if more than one could match, ask which. Context also includes
-   `backup/<branch>-<sha>`. The plan workspace is gone, so keep a ledger at
-   `.superpowers/sdd/<feature>-fix/progress.md`.
-2. **Git start** (rule 15), before any fix: record `START = HEAD`; if the feature is in the rule-8 state
-   (staged), commit it as a snapshot. Write `START: <sha>` and `snapshot: yes|no` into the fix ledger.
+   `backup/<branch>-<sha>`. The plan workspace is gone, so each fix run keeps its own ledger at
+   `.superpowers/sdd/<feature>-fix-<ESC-nn>/progress.md`, where `ESC-nn` is the next free id in
+   `.ai-sdlc/qa-log.md` (reserved now, written in step 3).
+2. **Git start** (rule 15), before any fix: record `START = HEAD` and write `START: <sha>` into the fix ledger;
+   then, if the feature is in the rule-8 state (staged), commit it as a snapshot. Write `snapshot: yes|no`.
 3. **Log it.** Add `ESC-nn` to `.ai-sdlc/qa-log.md`: type, and which test case or check should have caught it. The
-   QA-author or QA agent answers "why it was missed", not the user.
-4. **Test case.** If none covers it, the QA-author adds a `TC-Ann` marked "added after handoff" (no gate; shown in
-   the final message).
-5. **Loop** under rule 14 for this issue, max 10 rounds. Carry the reopen counts from `qa-results.jsonl`; a user's
-   "still same issue" is written as a `fail` line (round = the latest QA round of that feature plus one;
-   `fix_commit` = the latest fix commit for that id) before the next fix, so the count is right; at 2 reopens → debug mode. The `Reopened:` field of the `ESC-nn` entry
-   mirrors that count.
+   QA-author (step 4) or the QA agent answers "missed because", not the user.
+4. **Test case.** If no test case covers it, dispatch the QA-author's "after handoff" variant
+   (`references/qa-author-prompt.md`): it appends one `TC-Ann` marked "added after handoff" (no gate; shown in the
+   final message) and returns `TCS: added TC-Ann — missed because: <one line>`; copy that line into the `ESC-nn`
+   entry's `missed because:`.
+5. **Loop** under rule 14 for this issue. Fix-mode QA rounds continue from the feature's highest round in
+   `qa-results.jsonl` (next round = highest + 1, including the user-report line, which takes its own round
+   number); the per-issue cap of 10 rounds is counted in the fix ledger. Carry the reopen counts from
+   `qa-results.jsonl`; a user's "still same issue" is written as a `fail` line (`fix_commit` = the latest fix
+   commit for that id) before the next fix, so the count is right; at 2 reopens → debug mode. The `Reopened:`
+   field of the `ESC-nn` entry mirrors that count.
 6. **Report.** After every round regenerate it: `bash <plugin>/scripts/qa-report.sh docs/superpowers/qa/<feature>`.
-7. **Git end** (rule 15): never reset below `START`; create the `backup/…` branch, `git reset --soft START`,
+7. **Git end** (rule 15): never reset below `START`; create the `backup/…` branch if missing (so a resumed run can
+   repeat this step), `git reset --soft START`,
    unstage `docs/superpowers/`; no push.
 8. **Close.** Write `QA: complete (P pass, B blocked, K parked; rounds used R)` to the fix ledger. The final
    message lists the `ESC-nn` id, the `TC-Ann` added, the rounds used and the debug-mode root cause, if any.
