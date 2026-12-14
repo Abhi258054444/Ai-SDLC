@@ -200,8 +200,9 @@ Commits from QA fixes stay on the feature branch (rule 8 soft-resets them at fin
 ### 5.6 Reopened twice → debug mode
 
 - **Reopened** = an issue (a TC, standing check, regression case, or a `fix`-mode issue) fails again after a fix
-  that claimed to fix it. Counted per issue id. The count is derived from `qa-results.jsonl` (a `fail` line after a
-  line with `fix_commit` set, for the same id), which stays on disk after the workspace is deleted; the ledger line
+  that claimed to fix it. Counted per issue id. The count is derived from `qa-results.jsonl`: the number of distinct rounds in which the id has a `fail`
+  line whose `fix_commit` (the fix that line tests) is set; phone and tablet in one round count once, and a user
+  "still same issue" line takes its own round (build-time ruling). It stays on disk after the workspace is deleted; the ledger line
   `QA: TC-07 reopened 2` is a convenience copy. **Counts carry across the handoff:** a TC reopened once in QA and then
   reported by the user as "still same issue" in `fix` mode is at reopen 2 → debug mode. A `fix`-mode issue with no TC
   gets one (§5.10 step 3) and is counted the same way; its `qa-log.md` `Reopened:` field mirrors the count.
@@ -247,7 +248,8 @@ message lists rulings, parked items, blocked TCs and the path of `qa-report.html
 New mode **`sdlc-lifecycle fix "<issue>"`** (screenshots/video welcome), for issues the user finds after handoff:
 
 1. Start checks. Context = the feature's spec, plan, `docs/superpowers/qa/<feature>/` and `backup/<branch>-<sha>`.
-   The workspace is gone, so `fix` keeps its own ledger: `.superpowers/sdd/<feature>-fix/progress.md`.
+   The workspace is gone, so `fix` keeps one ledger per issue: `.superpowers/sdd/<feature>-fix-<ESC-nn>/progress.md`
+   (build-time ruling); its QA rounds continue from the feature's highest round in `qa-results.jsonl`.
 2. Log the issue in `.ai-sdlc/qa-log.md` (§5.11) with an id `ESC-nn`, its type, and which TC / check should have
    caught it and why it didn't (QA-author or QA agent answers, not the user).
 3. If no TC covers it, the QA-author adds one (`TC-Ann`, marked "added after handoff") — shown to the user in the
