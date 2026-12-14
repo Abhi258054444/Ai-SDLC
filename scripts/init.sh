@@ -38,7 +38,7 @@ PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 RULES_SRC="$PLUGIN_DIR/skills/sdlc-lifecycle/references/lifecycle-rules.md"
 START_MARKER='<!-- ai-sdlc:start -->'
 END_MARKER='<!-- ai-sdlc:end -->'
-BLOCK_TEXT='Ai-SDLC lifecycle rules: follow `.ai-sdlc/lifecycle-rules.md` and the rule files in `.ai-sdlc/rules/`. They take precedence over skills. Start or resume features with the `sdlc-lifecycle` skill.'
+BLOCK_TEXT='Ai-SDLC lifecycle rules: follow `.ai-sdlc/lifecycle-rules.md` and the rule files in `.ai-sdlc/rules/`. They take precedence over skills. `code-practices.md` and `figma-check.md` are plugin-managed (refreshed by `init --update`); app facts live in `profile.md` and `rules/test-environment.md`. Start or resume features with the `sdlc-lifecycle` skill.'
 
 TEMPLATE=""
 UPDATE=0

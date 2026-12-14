@@ -93,6 +93,7 @@ check_rules_complete() {
   for w in 'Before design approval' '--untracked-files=no' 'git commit -- <paths>' 'backup/' 'docs/superpowers/'; do
     grep -qF -- "$w" "$f" || { fail "missing: $w"; ok=0; }
   done
+  grep -qF "project's \`.ai-sdlc/\` (\`rules/*\`" "$f" && { fail "rule 10 still sends project rules to .ai-sdlc/rules/*"; ok=0; }
   [ "$ok" = 1 ] && pass
 }
 
@@ -103,6 +104,9 @@ check_skill_modes() {
     grep -qx -- "$h.*" "$f" || { fail "missing heading $h"; ok=0; }
   done
   grep -qF 'git rev-parse --show-toplevel' "$f" || { fail "missing git rev-parse --show-toplevel"; ok=0; }
+  grep -qF 'managed_rules_current' "$f" || { fail "SKILL.md does not mention managed_rules_current"; ok=0; }
+  grep -qF 'profile.md` or `test-environment.md' "$f" || { fail "SKILL.md init does not say what --update never overwrites"; ok=0; }
+  grep -qF 'since `init --update` skips' "$f" && { fail "SKILL.md still says init --update skips rules"; ok=0; }
   [ "$ok" = 1 ] && pass
 }
 
@@ -139,6 +143,11 @@ check_templates_complete() {
     has_ids "$t/$set/.ai-sdlc/rules/code-practices.md" CP 24 || ok=0
     has_ids "$t/$set/.ai-sdlc/rules/figma-check.md" FC 18 || ok=0
     has_ids "$t/$set/.ai-sdlc/rules/test-environment.md" TE 10 || ok=0
+    for f in rules/code-practices.md rules/figma-check.md; do
+      grep -qF 'Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`)' "$t/$set/.ai-sdlc/$f" \
+        || { fail "$set/$f lacks the plugin-managed header"; ok=0; }
+      grep -qE 'Edit this file when|next free number' "$t/$set/.ai-sdlc/$f" && { fail "$set/$f still says edit this file"; ok=0; }
+    done
   done
   hits=$(grep -rlF '~/AGENTS.md' "$t") && { fail "~/AGENTS.md pointer in: $hits"; ok=0; }
   for ph in $TEMPLATE_PLACEHOLDERS; do
@@ -683,6 +692,13 @@ check_init_no_template() {
   then pass; else fail "--yes rc=$rc"; fi
 }
 
+check_agents_block_text() {
+  local dir
+  dir=$(mkfixture agents_block_text)
+  bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>&1 || { fail "init rc=$?"; return; }
+  if grep -qF 'plugin-managed' "$dir/AGENTS.md"; then pass; else fail; cat "$dir/AGENTS.md"; fi
+}
+
 # CLAUDE.md symlinked to AGENTS.md → no self-import appended
 check_init_claude_md_symlink() {
   local dir out rc
@@ -1071,6 +1087,10 @@ check_docs_present() {
     grep -qF -- "$w" "$u" || { fail "UPGRADE.md missing: $w"; ok=0; }
   done
   grep -qF 'install.sh claude' "$u" && { fail "UPGRADE.md still has false 'install.sh claude' guidance"; ok=0; }
+  grep -qF 'rules/code-practices.md' "$u" && grep -qF 'never overwrites' "$u" \
+    || { fail "UPGRADE.md does not describe the new --update scope"; ok=0; }
+  grep -qF 'leaving `.ai-sdlc/profile.md` and `.ai-sdlc/rules/*` untouched' "$u" && { fail "UPGRADE.md still says rules untouched"; ok=0; }
+  grep -qF 'never overwrites files you edited' "$r" && { fail "README.md still says init never overwrites rule files"; ok=0; }
   [ "$ok" = 1 ] && pass
 }
 

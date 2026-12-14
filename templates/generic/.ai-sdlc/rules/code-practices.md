@@ -3,7 +3,7 @@
 Project-specific names (logger, keys file, image loader, API helpers, type enum) are in `.ai-sdlc/profile.md`.
 "Present a plan and wait for confirmation" in any instruction file is met by the approved plan (lifecycle rule 2).
 
-Edit this file when a review or a correction shows a missing rule: one testable sentence per line, next free number.
+Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
 
 ## Structure and reuse
 - **CP-01** User-visible text, colours, sizes and styles live in the project's resource/theme/translation files; no hardcoded user-visible text or magic numbers in code or markup.

@@ -1,7 +1,7 @@
 # Figma check (every task that adds or changes a screen)
 
 The controller, not a helper, signs off each screen.
-Edit this file when a mismatch slips through: add the check that would have caught it.
+Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
 
 ## Capture
 - **FC-01** Export each Figma frame the task touches (figma-bridge `save_screenshots`, or the board PNG) as `<screen>-figma.png`.

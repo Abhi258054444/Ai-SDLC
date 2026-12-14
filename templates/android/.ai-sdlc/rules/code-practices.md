@@ -4,7 +4,7 @@ Background and examples for every line: the plugin's `reference/android-architec
 `.ai-sdlc/profile.md`. CP-21…CP-23 hold the defensive-check, enum-screen and `Extras`-key rules in full.
 "Present a plan and wait for confirmation" in those rules is met by the approved plan (lifecycle rule 2).
 
-Edit this file when a review or a correction shows a missing rule: one testable sentence per line, next free number.
+Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
 
 ## Structure and reuse
 - **CP-01** Strings, colours, dimens and styles live in `res/values*`; no hardcoded user-visible text or magic numbers in Java/XML.

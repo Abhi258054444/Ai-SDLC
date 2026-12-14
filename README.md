@@ -107,7 +107,7 @@ bash /path/to/Ai-SDLC/scripts/init.sh [--template android|generic] [--yes]
 
 What `init.sh` does:
 - Auto-detects `android` if `settings.gradle*` and `app/build.gradle*` exist (otherwise asks `android` or `generic`, or picks `generic` with `--yes`).
-- Copies `.ai-sdlc/profile.md` and `.ai-sdlc/rules/{code-practices.md,figma-check.md,test-environment.md}` only where missing (never overwrites files you edited). For Android, it reads `applicationId`, `productFlavors`, Gradle debug tasks, and AVDs from `emulator -list-avds`, leaving anything unknown as `TODO(user): ...`.
+- Writes the plugin-managed `.ai-sdlc/rules/code-practices.md` and `.ai-sdlc/rules/figma-check.md` (version-stamped; replaced from the plugin on every run, so change rules in this repo, not in the project). Copies the project-owned `.ai-sdlc/profile.md` and `.ai-sdlc/rules/test-environment.md` only where missing. For Android, it reads `applicationId`, `productFlavors`, Gradle debug tasks, and AVDs from `emulator -list-avds`, leaving anything unknown as `TODO(user): ...`.
 - Writes `.ai-sdlc/lifecycle-rules.md` from the plugin (version-stamped).
 - Adds or updates the `<!-- ai-sdlc:start -->` ... `<!-- ai-sdlc:end -->` pointer block in `AGENTS.md` (and appends `@AGENTS.md` to an existing `CLAUDE.md` that lacks it).
 
@@ -129,6 +129,6 @@ If your team's repository already has `.ai-sdlc/` and `AGENTS.md` committed:
 
 Use `sdlc-lifecycle learn [what was missed]` after fixing a missed check to generalize it, check for rule conflicts, and propose where to put it (asks before editing):
 
-- **For one project only** (coding conventions, Figma check rules, test/build commands, app profile): edit `<project>/.ai-sdlc/rules/*` or `<project>/.ai-sdlc/profile.md` and commit them in that project's repository.
-- **For all projects** (the 12 lifecycle rules, templates, `sdlc-lifecycle` or Android skills): edit this `Ai-SDLC` repository (`skills/sdlc-lifecycle/references/lifecycle-rules.md`, `templates/`, or `skills/`), release a new version (see [UPGRADE.md](UPGRADE.md)), and run `sdlc-lifecycle init --update` (or `bash <plugin>/scripts/init.sh --update`) in each project. Never edit `<project>/.ai-sdlc/lifecycle-rules.md` by hand — `init --update` overwrites it from the plugin.
+- **Facts about one app** (test/build commands, devices, app profile): edit `<project>/.ai-sdlc/rules/test-environment.md` or `<project>/.ai-sdlc/profile.md` and commit them in that project's repository. There are no project-only rules: `code-practices.md` and `figma-check.md` are plugin-managed.
+- **For all projects** (the 12 lifecycle rules, templates, `sdlc-lifecycle` or Android skills): edit this `Ai-SDLC` repository (`skills/sdlc-lifecycle/references/lifecycle-rules.md`, `templates/`, or `skills/`), release a new version (see [UPGRADE.md](UPGRADE.md)), and run `sdlc-lifecycle init --update` (or `bash <plugin>/scripts/init.sh --update`) in each project. Never edit `<project>/.ai-sdlc/lifecycle-rules.md`, `rules/code-practices.md` or `rules/figma-check.md` by hand — `init --update` overwrites them from the plugin.
 - **For one feature only**: record feature-specific decisions in that feature's design doc rather than in rule files.
