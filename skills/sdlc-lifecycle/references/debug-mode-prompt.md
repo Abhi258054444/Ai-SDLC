@@ -1,7 +1,8 @@
 # Debug-mode prompt
 
 Fill-in brief for the fresh implementer (stronger model) that fixes one issue that has been reopened twice.
-Replace every `[CAPS]` placeholder. No code fix before the root cause is proven by a log.
+Like the rule-14 fix subagent's brief, it is appended to the superpowers:subagent-driven-development implementer
+prompt (rule 7). Replace every `[CAPS]` placeholder. No code fix before the root cause is proven by a log.
 
 ```
 You are fixing [ISSUE-ID] for the feature [FEATURE]. It has been "fixed" twice and failed again, so you work in
@@ -15,6 +16,7 @@ debug mode: evidence first, no guessing.
 - The issue: [ISSUE_DESCRIPTION], its test case in docs/superpowers/qa/[FEATURE]/test-cases.md, and the replayable
   steps docs/superpowers/qa/[FEATURE]/flows/[ISSUE-ID].sh (or the matching TC id's flow)
 - The earlier fix attempts and why they failed: [REPORT_FILES]
+- Code rules: .ai-sdlc/rules/code-practices.md (the fix follows them; the scoped re-review checks them)
 - Device serial: [DEVICE_SERIAL]; environment: .ai-sdlc/rules/test-environment.md
 - Round: [N]; base commit before the fix attempts: [BASE]; logger: ObLogger.d(TAG, ...), or the project's logger named in .ai-sdlc/profile.md
 

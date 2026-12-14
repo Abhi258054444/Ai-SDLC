@@ -7,7 +7,8 @@
 #               settings.gradle* and app/build.gradle*; else asked on stdin when stdin is a terminal;
 #               else generic with --yes; else exit 2.
 #   --update    refresh lifecycle-rules.md, the AGENTS.md block and the plugin-managed rule files, and create
-#               missing project files; never overwrites profile.md or rules/test-environment.md. The template set
+#               missing project files; never overwrites profile.md, rules/test-environment.md, qa-cases.md or
+#               qa-log.md. The template set
 #               comes from the managed files' stamp (else android when the project or its .ai-sdlc files look like one, else generic)
 #   --yes       never ask; an undecided template becomes generic
 #
@@ -40,7 +41,7 @@ PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 RULES_SRC="$PLUGIN_DIR/skills/sdlc-lifecycle/references/lifecycle-rules.md"
 START_MARKER='<!-- ai-sdlc:start -->'
 END_MARKER='<!-- ai-sdlc:end -->'
-BLOCK_TEXT='Ai-SDLC lifecycle rules: follow `.ai-sdlc/lifecycle-rules.md` and the rule files in `.ai-sdlc/rules/`. They take precedence over skills. `code-practices.md` and `figma-check.md` are plugin-managed (refreshed by `init --update`); app facts live in `profile.md` and `rules/test-environment.md`. Start or resume features with the `sdlc-lifecycle` skill.'
+BLOCK_TEXT='Ai-SDLC lifecycle rules: follow `.ai-sdlc/lifecycle-rules.md` and the rule files in `.ai-sdlc/rules/`. They take precedence over skills. `code-practices.md`, `figma-check.md` and `qa-check.md` are plugin-managed (refreshed by `init --update`); app facts live in `profile.md` and `rules/test-environment.md`, app regression cases in `qa-cases.md`, issues found after handoff in `qa-log.md`. Start or resume features with the `sdlc-lifecycle` skill.'
 
 TEMPLATE=""
 UPDATE=0

@@ -20,6 +20,9 @@ You are the QA runner for the feature [FEATURE], round [N]. You run test cases o
   once per device: run only the ids in your set whose devices include [DEVICE_NAME] (QA-nn and AR-nn standing checks
   run on each device dispatch). The phone dispatch comes first; the main agent then swaps emulators (one at a time,
   TE-05) and dispatches the tablet run.
+- Build: before this dispatch the main agent built and installed the current debug build and checked the device
+  (the preflight runs before every round). If the app on the device is missing or will not start, report it as a
+  blocker; do not build or install it yourself.
 - [FIXES] (rounds above 1): per id, the fix commit and, if debug mode ran, the root-cause file path; "none" in round 1.
 You must never read or be given implementer or reviewer reports.
 

@@ -98,7 +98,8 @@ re-record `START`.
    entry's `missed because:`.
 5. **Loop** under rule 14 for this issue. Fix-mode QA rounds continue from the feature's highest round in
    `qa-results.jsonl` (next round = highest + 1, including the user-report line, which takes its own round
-   number); the per-issue cap of 10 rounds is counted in the fix ledger. Carry the reopen counts from
+   number); the per-issue cap of 10 rounds is counted in the fix ledger. Every QA dispatch is preceded by the
+   rule-13 preflight (build and install the current debug build, check the device). Carry the reopen counts from
    `qa-results.jsonl`; a user's "still same issue" is written as a `fail` line (`fix_commit` = the latest fix
    commit for that id) before the next fix, so the count is right; at 2 reopens → debug mode. The `Reopened:`
    field of the `ESC-nn` entry mirrors that count.
@@ -112,12 +113,14 @@ re-record `START`.
 ## init
 
 Run `bash <plugin>/scripts/init.sh [--template android|generic] [--update] [--yes]` from the project. It writes the
-plugin-managed `.ai-sdlc/rules/code-practices.md` and `.ai-sdlc/rules/figma-check.md` (line 1 is a version stamp;
-they are replaced from the plugin on every run and never edited in the project), copies the project-owned
-`.ai-sdlc/profile.md` and `.ai-sdlc/rules/test-environment.md` where missing, fills what it can read from the code
+plugin-managed `.ai-sdlc/rules/code-practices.md`, `.ai-sdlc/rules/figma-check.md` and `.ai-sdlc/rules/qa-check.md`
+(line 1 is a version stamp; they are replaced from the plugin on every run and never edited in the project),
+copies the project-owned `.ai-sdlc/profile.md`, `.ai-sdlc/rules/test-environment.md`, `.ai-sdlc/qa-cases.md` and
+`.ai-sdlc/qa-log.md` where missing, fills what it can read from the code
 and leaves the rest as `TODO(user):`, writes `.ai-sdlc/lifecycle-rules.md` from the plugin, and adds the ai-sdlc
-block to the project's `AGENTS.md`. `--update` refreshes `lifecycle-rules.md`, the `AGENTS.md` block and the two
-managed rule files, and creates missing project files; it never overwrites `profile.md` or `test-environment.md`.
+block to the project's `AGENTS.md`. `--update` refreshes `lifecycle-rules.md`, the `AGENTS.md` block and the three
+managed rule files, and creates missing project files (including `qa-cases.md` and `qa-log.md`); it never
+overwrites `profile.md`, `test-environment.md`, `qa-cases.md` or `qa-log.md`.
 If the template is not clear from the project, ask the user (android or generic). Afterwards show the `updated`
 and `TODO(user):` lines and run `doctor`. The user commits `.ai-sdlc/`.
 
@@ -141,7 +144,7 @@ Manual-only mode (never auto-triggered during normal fixes). Turns a specific is
    - **One feature only:** note it in that feature's design doc (no rule file change).
    - **A QA miss** (rule 10): a generic one tightens or adds a `QA-nn` in the plugin's `qa-check.md` (the `Ai-SDLC` repo); an app-specific one becomes an `AR-nn` in the project's `.ai-sdlc/qa-cases.md`; one feature only goes in that feature's spec.
    - **A fact about this app only** (its tool enum, shared hosts, flavors, build or device setup): `<project>/.ai-sdlc/profile.md` or `rules/test-environment.md`.
-   - **A rule (all projects):** the `Ai-SDLC` git source repo (`lifecycle-rules.md`, a skill, or `templates/`); a plugin release plus `init --update` in each project carries it everywhere. Never edit the installed plugin cache/vendor directory (`<plugin>` when installed as a cache), and never edit a project's plugin-managed `rules/code-practices.md` or `rules/figma-check.md`.
+   - **A rule (all projects):** the `Ai-SDLC` git source repo (`lifecycle-rules.md`, a skill, or `templates/`); a plugin release plus `init --update` in each project carries it everywhere. Never edit the installed plugin cache/vendor directory (`<plugin>` when installed as a cache), and never edit a project's plugin-managed `rules/code-practices.md`, `rules/figma-check.md` or `rules/qa-check.md`.
 4. **Propose naturally and wait.** Present the **Problem**, any **Conflict or gap found** (when applicable), the **Generalized solution**, and **Where it belongs**, then ask the user before making any edits.
 5. **Apply only after confirmation.**
    - *An app fact:* edit that project's `.ai-sdlc/profile.md` or `rules/test-environment.md` directly.

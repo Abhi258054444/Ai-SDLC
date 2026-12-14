@@ -105,7 +105,8 @@ check_skill_modes() {
   done
   grep -qF 'git rev-parse --show-toplevel' "$f" || { fail "missing git rev-parse --show-toplevel"; ok=0; }
   grep -qF 'managed_rules_current' "$f" || { fail "SKILL.md does not mention managed_rules_current"; ok=0; }
-  grep -qF 'profile.md` or `test-environment.md' "$f" || { fail "SKILL.md init does not say what --update never overwrites"; ok=0; }
+  grep -qF 'overwrites `profile.md`, `test-environment.md`, `qa-cases.md` or `qa-log.md`' "$f" || { fail "SKILL.md init does not say what --update never overwrites"; ok=0; }
+  grep -qF '`rules/figma-check.md` or `rules/qa-check.md`' "$f" || { fail "SKILL.md learn does not protect qa-check.md"; ok=0; }
   for h in 'qa-check.md' 'qa-log.md' 'QA: complete' 'qa-report.sh' 'TC-A'; do
     grep -qF -- "$h" "$f" || { fail "SKILL.md missing: $h"; ok=0; }
   done
@@ -803,7 +804,7 @@ check_agents_block_text() {
   local dir
   dir=$(mkfixture agents_block_text)
   bash "$INIT" --template generic "$dir" </dev/null >/dev/null 2>&1 || { fail "init rc=$?"; return; }
-  if grep -qF 'plugin-managed' "$dir/AGENTS.md"; then pass; else fail; cat "$dir/AGENTS.md"; fi
+  if grep -qF 'plugin-managed' "$dir/AGENTS.md" && grep -qF '`qa-check.md` are plugin-managed' "$dir/AGENTS.md"; then pass; else fail; cat "$dir/AGENTS.md"; fi
 }
 
 # CLAUDE.md symlinked to AGENTS.md → no self-import appended
