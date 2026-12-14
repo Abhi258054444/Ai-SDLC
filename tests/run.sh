@@ -90,7 +90,7 @@ check_rules_complete() {
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     grep -qE "^$i\. \*\*[^*]+\*\*" "$f" || { fail "rule $i missing or not bold-titled"; ok=0; }
   done
-  for w in 'Before design approval' '--untracked-files=no' 'git commit -- <paths>' 'backup/' 'docs/superpowers/' 'Testable behaviours' 'qa-check.md' 'qa-results.jsonl' 'max **10**' 'debug-mode-prompt.md' 'qa-log.md' 'git reset --soft START' 'QA: complete'; do
+  for w in 'Before design approval' '--untracked-files=no' 'git commit -- <paths>' 'backup/' 'docs/superpowers/' 'Testable behaviours' 'qa-check.md' 'qa-results.jsonl' 'max **10**' 'debug-mode-prompt.md' 'qa-log.md' 'git reset --soft START' 'QA: complete' 'still same issue'; do
     grep -qF -- "$w" "$f" || { fail "missing: $w"; ok=0; }
   done
   grep -qF "project's \`.ai-sdlc/\` (\`rules/*\`" "$f" && { fail "rule 10 still sends project rules to .ai-sdlc/rules/*"; ok=0; }
