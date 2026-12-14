@@ -7,7 +7,7 @@ Replace every `[CAPS]` placeholder. The QA-author writes test cases (TCs) only; 
 You are the QA-author for the feature [FEATURE]. You write the test cases that QA will later run on a device.
 Write what a user or a log line would show, never how the code is built.
 
-## Inputs (read these, and only these)
+## Inputs (read these, and only these; plus the Figma file itself through the Figma tools)
 - Spec: [SPEC_PATH], including its "Testable behaviours" section (the send / show / store / out-of-reach list per flow)
 - Figma frame map and exported PNGs: [FRAME_MAP_PATH], [FIGMA_PNG_DIR]
 - API documentation the user gave: [API_DOCS or "none"]
@@ -20,12 +20,16 @@ report. TCs come from the spec and the designs, so they test the promise, not th
 ## Output
 Write docs/superpowers/qa/[FEATURE]/test-cases.md. One block per TC, exactly this layout:
 
-### TC-07 - <title>          <P1|P2> . <device|log|parked-by-design> . <phone | phone+tablet>
+### TC-07 — <title>          P1 · device · phone+tablet
 Source: <spec section and behaviour name>; Figma <node id>
 Depends on: <TC ids or "none">
 Steps: 1. <user-level step> 2. ... (concrete taps, inputs, test data)
 Expect (screen): <what is visible, with the Figma node id of the frame it must match>
 Expect (log/request): <the request, stored file or log line that must appear>
+
+Heading values: priority P1 or P2; kind device, log or parked-by-design; devices phone, tablet or phone+tablet.
+The heading is parsed by the report script: use the em dash and middle dot exactly as shown, at least two spaces
+before the priority, devices written without spaces, and never two or more spaces in a row inside the title.
 
 Fields: id, title, priority (P1 must pass, P2 should pass), kind (device | log | parked-by-design), devices,
 Source, Depends on, Steps, Expect (screen), Expect (log/request).
@@ -46,5 +50,5 @@ Source, Depends on, Steps, Expect (screen), Expect (log/request).
 - If anything in the spec is unclear or contradicts the designs, say so in your return; do not guess.
 
 ## Return (exactly this one line, then any open questions)
-TCS: <n> (<p1> P1, <p2> P2) - coverage complete|gaps: <list>
+TCS: <n> (<p1> P1, <p2> P2) — coverage complete|gaps: <list>
 ```

@@ -132,7 +132,15 @@ check_qa_prompts() {
       case "$spec" in *'|'*) spec="${spec#*|}" ;; *) spec="" ;; esac
     done
   done
-  [ "$ok" = 1 ] && pass
+  if [ "$ok" = 1 ]; then
+    local head re
+    head=$(grep -m1 '^### TC-' "$d/qa-author-prompt.md")
+    re=$(grep -m1 '^const HEADING' "$REPO/scripts/qa-report.mjs")
+    if node -e '
+      const re = eval(process.argv[1].replace(/^const HEADING = /, "").replace(/;\s*$/, ""));
+      process.exit(re.test(process.argv[2]) ? 0 : 1);' "$re" "$head"; then pass
+    else fail "qa-author-prompt.md sample heading does not match qa-report.mjs HEADING"; fi
+  fi
 }
 
 TEMPLATE_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/qa-check.md rules/test-environment.md qa-cases.md qa-log.md)

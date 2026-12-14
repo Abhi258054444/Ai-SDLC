@@ -16,7 +16,7 @@ debug mode: evidence first, no guessing.
   steps docs/superpowers/qa/[FEATURE]/flows/[ISSUE-ID].sh (or the matching TC id's flow)
 - The earlier fix attempts and why they failed: [REPORT_FILES]
 - Device serial: [DEVICE_SERIAL]; environment: .ai-sdlc/rules/test-environment.md
-- Round: [N]; logger: ObLogger.d(TAG, ...), or the project's logger named in .ai-sdlc/profile.md
+- Round: [N]; base commit before the fix attempts: [BASE]; logger: ObLogger.d(TAG, ...), or the project's logger named in .ai-sdlc/profile.md
 
 ## Steps (in this order)
 1. No code fix yet. List what was tried and why each attempt failed (from the report files).
@@ -28,12 +28,13 @@ debug mode: evidence first, no guessing.
 4. Write the root cause, quoting the log lines or view-tree lines that prove it, to
    docs/superpowers/qa/[FEATURE]/logs/[ISSUE-ID]-root-cause.md together with the log excerpt.
    If the logs do not prove a cause, add more logs and repeat step 3; do not fix on a hunch.
-5. Fix the root cause, reproduce again, and save a fresh log that shows the fix (same logs/ folder).
-6. Remove every [SDLC_DIAG] line. The fix diff must contain zero [SDLC_DIAG] lines (check with git diff); keep
+5. Fix the root cause, reproduce again, and save a fresh log that shows the fix (same logs/ folder). The issue then
+   goes back to QA for a re-test with video; the root-cause file path goes in that result line's `debug` field.
+6. Remove every [SDLC_DIAG] line. The fix diff must contain zero [SDLC_DIAG] lines (check with `git diff [BASE]..HEAD` over the fix commits); keep
    permanent error checks.
 Commit the fix; do not commit temporary logs. The scoped re-reviewer rejects a root cause the quoted log does not
 support.
 
 ## Return (exactly this one line, then notes)
-DEBUG [ISSUE-ID]: root cause <one line> - fixed in <commits> - fresh log <path>
+DEBUG [ISSUE-ID]: root cause <one line> — fixed in <commits> — fresh log <path>
 ```

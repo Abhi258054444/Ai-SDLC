@@ -62,7 +62,7 @@ Use `android-cli` (`android run`, `android layout --pretty`, `android screen cap
      > .superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log
    ```
 4. Read `.superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log` to confirm exact root cause empirically, apply fix, replay exact steps, verify fix in fresh logs, and strip temporary diagnostic log lines (keep permanent `ObLogger.e` checks).
-5. An issue reopened twice runs in the lifecycle's debug mode (`skills/sdlc-lifecycle/references/debug-mode-prompt.md`), which uses this workflow with `[SDLC_DIAG]` logs.
+5. An issue reopened twice runs in the lifecycle's debug mode (`skills/sdlc-lifecycle/references/debug-mode-prompt.md`), which uses this workflow with `[SDLC_DIAG]` logs; its logs go to `docs/superpowers/qa/<feature>/logs/`.
 
 ### 2. Device Runs for the Visual Check
 1. **Use Virtual Emulators & Always Pass `--serial`:** Run on the phone and tablet emulators listed in `.ai-sdlc/rules/test-environment.md` (`"$ADB" devices -l`); always pass `--serial <serial>` to `agent-device` and `adb -s <serial>` (never naked `adb` when multiple emulators are running).
