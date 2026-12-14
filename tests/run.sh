@@ -1150,6 +1150,80 @@ check_install_claude_ai_wrong_version() {
   then pass; else fail "rc=$rc"; echo "$out"; fi
 }
 
+# ---- qa report ----
+qa_report_setup() {
+  QA_TMP="${TMPDIR:-/tmp}/ai-sdlc-tests/qa-report-$1"
+  rm -rf "$QA_TMP"; mkdir -p "$QA_TMP"
+  cp "$REPO"/tests/fixtures/qa-report/* "$QA_TMP/"
+}
+
+qa_report_data() {
+  node -e '
+    const h=require("fs").readFileSync(process.argv[1],"utf8");
+    const m=h.match(/<script id="qa-data" type="application\/json">([\s\S]*?)<\/script>/);
+    process.stdout.write(m?m[1]:"");' "$1"
+}
+
+check_qa_report_builds() {
+  qa_report_setup builds
+  local out rc=0 id ok=1
+  out=$(bash "$REPO/scripts/qa-report.sh" "$QA_TMP" 2>/dev/null) || rc=$?
+  [ "$rc" = 0 ] || { fail "exit $rc"; return; }
+  [ -f "$QA_TMP/qa-report.html" ] || { fail "no qa-report.html"; return; }
+  for id in TC-01 TC-02 TC-03 TC-04 TC-05; do
+    grep -qF "$id" "$QA_TMP/qa-report.html" || { fail "missing $id"; ok=0; }
+  done
+  echo "$out" | grep -qE '^qa-report: .*qa-report\.html \([0-9]+ items\)$' || { fail "stdout: $out"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
+check_qa_report_bad_line() {
+  qa_report_setup badline
+  local err rc=0 ok=1
+  err=$(bash "$REPO/scripts/qa-report.sh" "$QA_TMP" 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 0 ] || { fail "exit $rc"; ok=0; }
+  echo "$err" | grep -q 'qa-report: skipped line 8:' || { fail "no skipped line 8"; ok=0; }
+  echo "$err" | grep -q 'qa-report: skipped line 9:' || { fail "no skipped line 9"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
+check_qa_report_escapes() {
+  qa_report_setup escapes
+  bash "$REPO/scripts/qa-report.sh" "$QA_TMP" >/dev/null 2>&1
+  local h="$QA_TMP/qa-report.html"
+  if [ -f "$h" ] && ! grep -qF '<b>&"' "$h" && { grep -qF '&lt;b&gt;&amp;&quot;' "$h" || grep -qF '\u003cb>' "$h"; }
+  then pass; else fail "title not escaped"; fi
+}
+
+check_qa_report_reopened() {
+  qa_report_setup reopened
+  bash "$REPO/scripts/qa-report.sh" "$QA_TMP" >/dev/null 2>&1
+  if qa_report_data "$QA_TMP/qa-report.html" | node -e '
+    const a=require("assert");
+    const d=JSON.parse(require("fs").readFileSync(0,"utf8"));
+    const f=id=>d.items.find(i=>i.id===id);
+    a.ok(f("TC-03")); a.strictEqual(f("TC-03").reopened,2); a.strictEqual(f("TC-03").debugged,true);
+    a.strictEqual(f("TC-02").fixedInRound,true);
+    a.strictEqual(f("TC-05").status,"not-run");
+  ' >/dev/null 2>&1; then pass; else fail "data block assertions"; fi
+}
+
+check_qa_report_no_results() {
+  qa_report_setup noresults
+  rm -f "$QA_TMP/qa-results.jsonl"
+  local rc=0 rc2=0 ok=1
+  bash "$REPO/scripts/qa-report.sh" "$QA_TMP" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 0 ] || { fail "exit $rc"; ok=0; }
+  qa_report_data "$QA_TMP/qa-report.html" | node -e '
+    const a=require("assert");
+    const d=JSON.parse(require("fs").readFileSync(0,"utf8"));
+    a.ok(d.items.length>=5); a.ok(d.items.every(i=>i.status==="not-run"));' >/dev/null 2>&1 \
+    || { fail "items not all not-run"; ok=0; }
+  bash "$REPO/scripts/qa-report.sh" "$QA_TMP/missing-dir" >/dev/null 2>&1 || rc2=$?
+  [ "$rc2" = 2 ] || { fail "missing dir exit $rc2"; ok=0; }
+  [ "$ok" = 1 ] && pass
+}
+
 # ---- docs ----
 check_docs_present() {
   local r="$REPO/README.md" u="$REPO/UPGRADE.md" install_sec h w ok=1

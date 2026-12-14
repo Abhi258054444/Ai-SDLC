@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA report</title>
+<style>
+:root { color-scheme: light dark; --bg:#fff; --fg:#1f2328; --muted:#656d76; --line:#d0d7de; --card:#f6f8fa;
+  --pass:#1a7f37; --fail:#cf222e; --blocked:#9a6700; --parked:#8250df; --notrun:#656d76; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --muted:#8b949e; --line:#30363d; --card:#161b22;
+  --pass:#3fb950; --fail:#f85149; --blocked:#d29922; --parked:#a371f7; --notrun:#8b949e; } }
+* { box-sizing: border-box; }
+body { margin:0; padding:24px; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+h1 { font-size:20px; margin:0 0 12px; }
+.totals { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+.chip { border:1px solid var(--line); background:var(--card); border-radius:6px; padding:4px 10px; }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:16px; }
+.bar button { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; padding:4px 10px; cursor:pointer; }
+.bar button.on { border-color:var(--fg); font-weight:600; }
+.bar input { border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:6px; padding:4px 8px; min-width:200px; }
+.row { border:1px solid var(--line); border-radius:6px; margin-bottom:8px; background:var(--card); }
+.row summary { cursor:pointer; padding:8px 12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.row .id { font-weight:600; }
+.row .title { flex:1 1 240px; }
+.badge { border-radius:10px; padding:0 8px; font-size:12px; border:1px solid currentColor; }
+.s-pass { color:var(--pass); } .s-fail { color:var(--fail); } .s-blocked { color:var(--blocked); }
+.s-parked { color:var(--parked); } .s-not-run { color:var(--notrun); }
+.body { padding:8px 12px 12px; border-top:1px solid var(--line); }
+.media { display:flex; flex-wrap:wrap; gap:12px; margin:8px 0; }
+.media figure { margin:0; max-width:320px; }
+.media video, .media img { max-width:100%; max-height:420px; border:1px solid var(--line); border-radius:4px; }
+.muted { color:var(--muted); }
+pre { white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:4px; padding:8px; margin:4px 0; }
+table { border-collapse:collapse; margin-top:8px; }
+th, td { border:1px solid var(--line); padding:4px 8px; text-align:left; }
+h2 { font-size:16px; margin:24px 0 8px; }
+</style>
+</head>
+<body>
+<h1>QA report</h1>
+<div class="totals" id="totals"></div>
+<div class="bar" id="bar"></div>
+<div id="rows"></div>
+<h2>Coverage</h2>
+<div id="coverage"></div>
+<script id="qa-data" type="application/json">/*__DATA__*/</script>
+<script>
+(function () {
+  var data = JSON.parse(document.getElementById('qa-data').textContent);
+  var STATUS_LABEL = { 'pass': 'Pass', 'fail': 'Fail', 'blocked': 'Blocked', 'parked': 'Parked', 'not-run': 'Not run' };
+  var FILTERS = [
+    ['all', 'All', function () { return true; }],
+    ['fail', 'Failed', function (i) { return i.status === 'fail'; }],
+    ['blocked', 'Blocked', function (i) { return i.status === 'blocked'; }],
+    ['parked', 'Parked', function (i) { return i.status === 'parked'; }],
+    ['not-run', 'Not run', function (i) { return i.status === 'not-run'; }],
+    ['fixed', 'Fixed in a round', function (i) { return i.fixedInRound; }],
+    ['debugged', 'Debugged', function (i) { return i.debugged; }]
+  ];
+  var activeFilter = 'all';
+  var query = '';
+
+  function esc(value) {
+    return String(value === undefined || value === null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function badge(status) {
+    return '<span class="badge s-' + esc(status) + '">' + esc(STATUS_LABEL[status] || status) + '</span>';
+  }
+
+  document.getElementById('totals').innerHTML =
+    Object.keys(STATUS_LABEL).map(function (s) {
+      return '<span class="chip s-' + s + '">' + esc(STATUS_LABEL[s]) + ' ' + esc(data.totals[s] || 0) + '</span>';
+    }).join('') +
+    '<span class="chip">Rounds used ' + esc(data.rounds) + '</span>' +
+    '<span class="chip">Debugged ' + esc(data.debugged) + '</span>';
+
+  var bar = document.getElementById('bar');
+  bar.innerHTML = FILTERS.map(function (f) {
+    return '<button type="button" data-f="' + esc(f[0]) + '">' + esc(f[1]) + '</button>';
+  }).join('') + '<input type="search" id="q" placeholder="Search id or title">';
+  bar.addEventListener('click', function (e) {
+    var key = e.target && e.target.getAttribute && e.target.getAttribute('data-f');
+    if (key) { activeFilter = key; render(); }
+  });
+  document.getElementById('q').addEventListener('input', function (e) { query = e.target.value.toLowerCase(); render(); });
+
+  function media(d) {
+    var video = d.video ? '<video controls preload="none" src="' + esc(d.video) + '"></video>' : '<span class="muted">no video</span>';
+    var shot = d.screenshot ? '<img loading="lazy" src="' + esc(d.screenshot) + '" alt="screenshot">' : '<span class="muted">no screenshot</span>';
+    return '<div class="media"><figure>' + video + '</figure><figure>' + shot + '</figure></div>';
+  }
+
+  function detail(item) {
+    var html = '<div class="body">';
+    if (item.source) html += '<div class="muted">Source: ' + esc(item.source) + '</div>';
+    if (item.dependsOn) html += '<div class="muted">Depends on: ' + esc(item.dependsOn) + '</div>';
+    Object.keys(item.deviceStatus).forEach(function (name) {
+      var d = item.deviceStatus[name];
+      html += '<h3>' + esc(name) + ' ' + badge(d.status) + ' <span class="muted">round ' + esc(d.round) + '</span></h3>' + media(d);
+      if (d.figma) html += '<div>Figma: ' + esc(d.figma) + '</div>';
+      if (d.evidence) html += '<div>Evidence:</div><pre>' + esc(d.evidence) + '</pre>';
+      html += '<div>Log: ' + (d.log ? esc(d.log) : '<span class="muted">none</span>') + '</div>';
+    });
+    if (item.history.length) {
+      html += '<h3>History</h3><ul>' + item.history.map(function (h) {
+        return '<li>r' + esc(h.round) + ' ' + esc(h.device) + ' ' + badge(h.status) +
+          (h.evidence ? ' ' + esc(h.evidence) : '') + (h.fixCommit ? ' <span class="muted">fix commit ' + esc(h.fixCommit) + '</span>' : '') + '</li>';
+      }).join('') + '</ul>';
+    }
+    if (item.debug) html += '<h3>Debug root cause</h3><pre>' + esc(item.debug) + '</pre>';
+    return html + '</div>';
+  }
+
+  function row(item) {
+    var phone = item.deviceStatus.phone ? item.deviceStatus.phone.status : 'not-run';
+    var tablet = item.deviceStatus.tablet ? item.deviceStatus.tablet.status : null;
+    return '<details class="row"><summary><span class="id">' + esc(item.id) + '</span>' +
+      '<span class="title">' + esc(item.title) + '</span>' +
+      (item.priority ? '<span class="muted">' + esc(item.priority) + '</span>' : '') +
+      '<span>phone ' + badge(phone) + '</span>' +
+      (tablet ? '<span>tablet ' + badge(tablet) + '</span>' : '') +
+      (item.reopened > 0 ? '<span class="badge s-fail">reopened ' + esc(item.reopened) + '</span>' : '') +
+      '</summary>' + detail(item) + '</details>';
+  }
+
+  function render() {
+    Array.prototype.forEach.call(bar.querySelectorAll('button'), function (b) {
+      b.className = b.getAttribute('data-f') === activeFilter ? 'on' : '';
+    });
+    var test = FILTERS.filter(function (f) { return f[0] === activeFilter; })[0][2];
+    var shown = data.items.filter(function (i) {
+      return test(i) && (!query || (i.id + ' ' + i.title).toLowerCase().indexOf(query) !== -1);
+    });
+    document.getElementById('rows').innerHTML = shown.length ? shown.map(row).join('') : '<p class="muted">No items match.</p>';
+  }
+
+  var coverage = {};
+  data.items.forEach(function (i) {
+    if (i.source) (coverage[i.source] = coverage[i.source] || []).push(i.id);
+  });
+  var keys = Object.keys(coverage);
+  document.getElementById('coverage').innerHTML = keys.length
+    ? '<table><tr><th>Behaviour / frame (source)</th><th>Items</th></tr>' + keys.map(function (k) {
+        return '<tr><td>' + esc(k) + '</td><td>' + esc(coverage[k].join(', ')) + '</td></tr>';
+      }).join('') + '</table>'
+    : '<p class="muted">No source lines found.</p>';
+
+  render();
+})();
+</script>
+</body>
+</html>
