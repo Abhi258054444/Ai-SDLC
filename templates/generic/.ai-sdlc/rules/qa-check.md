@@ -1,0 +1,29 @@
+# QA check (every feature, after the final review)
+
+Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
+
+## Run
+- **QA-01** Run every approved TC, every QA-nn standing check and every `AR-nn` in `.ai-sdlc/qa-cases.md` before reporting; never stop at the first failure.
+- **QA-02** TCs in id order on the first device or viewport `test-environment.md` names, then the TCs marked for the others on each of them; one device at a time (test-environment TE-05).
+- **QA-03** A TC whose `Depends on` failed is `blocked`, not `fail`; app won't install or crashes at launch → every TC `blocked`, the round ends.
+- **QA-04** QA checks what the app sends, shows and stores; it never judges live AI/remote output quality. `parked-by-design` TCs are listed with who tests them.
+- **QA-05** Approved TCs are frozen; QA may add exploratory `TC-Xnn`, marked "added".
+
+## Evidence
+- **QA-06** Per TC per device: one video, one screenshot of the expected state, the matching log lines; paths `videos/<id>-<device>-r<N>.mp4`, `shots/<id>-<device>-r<N>.png`, `logs/<id>-<device>-r<N>.log` under `docs/superpowers/qa/<feature>/`.
+- **QA-07** Recording: use the command in `test-environment.md`/`profile.md`; one recording ≤ 180 s. A project may override the command in `test-environment.md`. No command known → the TC is `not-run` and QA writes `QA: blocked — no recording command`.
+- **QA-08** Logs: use the project's logger and log command from `profile.md`/`test-environment.md`; clear the log before the TC, dump it after, and save only the matching lines.
+- **QA-09** Verdict from screenshot + log only; videos are for the human and never read by an agent. A verdict without evidence is `fail` ("no evidence").
+- **QA-10** Save the device steps run for each TC as `flows/<id>.sh` so the next round and debug mode replay them exactly.
+
+## Record
+- **QA-11** Append one JSON line per id, device and round to `qa-results.jsonl` (fields and `status` values of the QA design spec §5.4).
+- **QA-12** Return to the main agent only: counts per status and the failed/blocked ids.
+
+## Standing checks
+- **QA-13** Every flow's request or stored data carries every input the spec's Testable behaviours list for it (check the request log line).
+- **QA-14** Files one screen hands to the next still exist when the next screen uses them (its startup, reset/clear and teardown cleanup).
+- **QA-15** Bottom sheets and dialogs: one rounded shape (never double-rounded), system navigation bar colour matches the sheet with visible buttons, no extra gap above the navigation bar, CTA reachable with the keyboard open.
+- **QA-16** Touch feedback (ripple/highlight) is clipped to the item's shape.
+- **QA-17** Text inputs: cursor and hint are visible against the field background.
+- **QA-18** Composite CTAs and grid/list cards: label, icon and badge alignment and thumbnail-to-card ratio match Figma (FC-12).

@@ -13,12 +13,14 @@
 #
 # What it writes:
 #   .ai-sdlc/rules/code-practices.md,      plugin-managed: on every run, line 1 = stamp
-#   .ai-sdlc/rules/figma-check.md          "<!-- ai-sdlc managed rules v<version> <set>: ... -->", then the template
+#   .ai-sdlc/rules/figma-check.md,
+#   .ai-sdlc/rules/qa-check.md             "<!-- ai-sdlc managed rules v<version> <set>: ... -->", then the template
 #                                          body; replaced when different, never downgraded (a stamp newer than
 #                                          the plugin is kept). The set in an existing stamp wins over --template
 #   .ai-sdlc/profile.md,                   project-owned: copied from templates/<set>/ only where missing (never
-#   .ai-sdlc/rules/test-environment.md     overwritten); placeholders in new files are filled from the project,
-#                                          the rest become "TODO(user): <what>"
+#   .ai-sdlc/rules/test-environment.md,
+#   .ai-sdlc/qa-cases.md,                  overwritten); placeholders in new files are filled from the project,
+#   .ai-sdlc/qa-log.md                     the rest become "TODO(user): <what>"
 #   .ai-sdlc/lifecycle-rules.md            the plugin's version-stamped rules, overwritten unless newer
 #   AGENTS.md                              the block between <!-- ai-sdlc:start --> / <!-- ai-sdlc:end -->
 #                                          (created, or replaced in place; other content is kept)
@@ -76,7 +78,7 @@ PLUGIN_VERSION="${PLUGIN_VERSION#v}"
 # shellcheck source=version-lib.sh
 . "$PLUGIN_DIR/scripts/version-lib.sh"
 AI="$PROJECT/.ai-sdlc"
-MANAGED_FILES=(rules/code-practices.md rules/figma-check.md)
+MANAGED_FILES=(rules/code-practices.md rules/figma-check.md rules/qa-check.md)
 
 is_managed() {
   local m

@@ -11,7 +11,7 @@
 #
 # Project checks: git_repo, ai_sdlc_files, rules_stamp_current, managed_rules_current, agents_md_pointer,
 # todo_user (INFO); plugin_older_than_project (INFO) when a project stamp is newer than this plugin.
-# Tool checks (per tool found): superpowers_single_pinned, ai_sdlc_installed; adb / emulator (INFO).
+# Tool checks (per tool found): superpowers_single_pinned, ai_sdlc_installed; node / adb / emulator (INFO).
 #
 # Tool CLIs: found on PATH (OpenCode also at /Applications/OpenCode.app/Contents/Resources/opencode-cli).
 # Environment overrides (used instead of the lookup when set; a path that is not executable = tool absent):
@@ -24,8 +24,8 @@ PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SP_VERSION="7.0.2"
 SP_OPENCODE_SPEC="superpowers@git+https://github.com/obra/superpowers.git#v$SP_VERSION"
 OPENCODE_APP_CLI="/Applications/OpenCode.app/Contents/Resources/opencode-cli"
-PROJECT_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/test-environment.md lifecycle-rules.md)
-MANAGED_FILES=(rules/code-practices.md rules/figma-check.md)
+PROJECT_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/qa-check.md rules/test-environment.md qa-cases.md qa-log.md lifecycle-rules.md)
+MANAGED_FILES=(rules/code-practices.md rules/figma-check.md rules/qa-check.md)
 # shellcheck source=version-lib.sh
 . "$PLUGIN_DIR/scripts/version-lib.sh"
 AGENTS_MARKER='<!-- ai-sdlc:start -->'
@@ -74,7 +74,8 @@ done
 if [ "${#missing[@]}" = 0 ]; then
   report PASS ai_sdlc_files "all ${#PROJECT_FILES[@]} files present"
 else
-  report FAIL ai_sdlc_files "missing ${missing[*]} (run sdlc-lifecycle init)"
+  if [ -s "$AI/lifecycle-rules.md" ]; then hint="init --update"; else hint="init"; fi
+  report FAIL ai_sdlc_files "missing ${missing[*]} (run sdlc-lifecycle $hint)"
 fi
 
 if [ ! -s "$AI/lifecycle-rules.md" ]; then
@@ -287,9 +288,10 @@ for t in claude antigravity opencode; do
   if [ -z "$TOOL" ] || [ "$TOOL" = "$t" ]; then "check_$t"; fi
 done
 
-for t in adb emulator; do
+for t in node adb emulator; do
   p=$(command -v "$t" 2>/dev/null)
-  if [ -n "$p" ]; then report INFO "$t" "$p"; else report INFO "$t" "not found on PATH (needed only for Android device checks)"; fi
+  if [ "$t" = node ]; then need="the QA report"; else need="Android device checks"; fi
+  if [ -n "$p" ]; then report INFO "$t" "$p"; else report INFO "$t" "not found on PATH (needed only for $need)"; fi
 done
 
 exit "$FAILED"

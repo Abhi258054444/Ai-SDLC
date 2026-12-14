@@ -119,7 +119,7 @@ check_tool_notes() {
   [ "$ok" = 1 ] && pass
 }
 
-TEMPLATE_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/test-environment.md)
+TEMPLATE_FILES=(profile.md rules/code-practices.md rules/figma-check.md rules/qa-check.md rules/test-environment.md qa-cases.md qa-log.md)
 TEMPLATE_PLACEHOLDERS='APP_NAME PACKAGES FLAVORS ASSEMBLE_TASK UNIT_TEST_TASK LINT_TASK PHONE_AVD TABLET_AVD'
 
 # has_ids <file> <prefix> <last>: every <prefix>-01..<last> is defined exactly once as **<prefix>-nn**
@@ -143,7 +143,8 @@ check_templates_complete() {
     has_ids "$t/$set/.ai-sdlc/rules/code-practices.md" CP 24 || ok=0
     has_ids "$t/$set/.ai-sdlc/rules/figma-check.md" FC 18 || ok=0
     has_ids "$t/$set/.ai-sdlc/rules/test-environment.md" TE 10 || ok=0
-    for f in rules/code-practices.md rules/figma-check.md; do
+    has_ids "$t/$set/.ai-sdlc/rules/qa-check.md" QA 18 || ok=0
+    for f in rules/code-practices.md rules/figma-check.md rules/qa-check.md; do
       grep -qF 'Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`)' "$t/$set/.ai-sdlc/$f" \
         || { fail "$set/$f lacks the plugin-managed header"; ok=0; }
       grep -qE 'Edit this file when|next free number' "$t/$set/.ai-sdlc/$f" && { fail "$set/$f still says edit this file"; ok=0; }
@@ -167,7 +168,7 @@ check_templates_complete() {
 DOCTOR="$REPO/scripts/doctor.sh"
 INIT="$REPO/scripts/init.sh"
 PLUGIN_VER=$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$REPO/.claude-plugin/plugin.json" | head -1)
-MANAGED_RULES="rules/code-practices.md rules/figma-check.md"
+MANAGED_RULES="rules/code-practices.md rules/figma-check.md rules/qa-check.md"
 
 # managed_stamp <set> [version]: the line-1 stamp init.sh writes into a managed rule file
 managed_stamp() {
@@ -641,10 +642,64 @@ check_init_managed_empty_file() {
   if managed_is "$dir" android rules/code-practices.md; then pass; else fail; head -2 "$dir/.ai-sdlc/rules/code-practices.md"; fi
 }
 
+# --update on a project from before the QA stage: creates the QA files, leaves the project-owned ones alone
+check_init_update_adds_qa_files() {
+  local dir out sum_profile sum_te ok=1
+  dir=$(mkinitfixture init_update_adds_qa_files)
+  rm "$dir/.ai-sdlc/rules/qa-check.md" "$dir/.ai-sdlc/qa-cases.md" "$dir/.ai-sdlc/qa-log.md"
+  sum_profile=$(cksum < "$dir/.ai-sdlc/profile.md"); sum_te=$(cksum < "$dir/.ai-sdlc/rules/test-environment.md")
+  out=$(bash "$INIT" --update "$dir" </dev/null 2>&1) || { fail "rc=$?"; echo "$out"; return; }
+  grep -qF "created   .ai-sdlc/rules/qa-check.md (android, plugin-managed v$PLUGIN_VER)" <<<"$out" || { fail "no created qa-check line"; ok=0; }
+  grep -qF 'created   .ai-sdlc/qa-cases.md' <<<"$out" || { fail "no created qa-cases line"; ok=0; }
+  grep -qF 'created   .ai-sdlc/qa-log.md' <<<"$out" || { fail "no created qa-log line"; ok=0; }
+  managed_is "$dir" android rules/qa-check.md || { fail "qa-check.md not stamp+template"; ok=0; }
+  [ "$sum_profile" = "$(cksum < "$dir/.ai-sdlc/profile.md")" ] || { fail "profile.md changed"; ok=0; }
+  [ "$sum_te" = "$(cksum < "$dir/.ai-sdlc/rules/test-environment.md")" ] || { fail "test-environment.md changed"; ok=0; }
+  [ "$ok" = 1 ] && pass || echo "$out"
+}
+
+# qa-log.md and qa-cases.md are project-owned: --update keeps their entries
+check_init_keeps_qa_project_files() {
+  local dir out before after
+  dir=$(mkinitfixture init_keeps_qa_project_files)
+  echo '### ESC-01 — test' >> "$dir/.ai-sdlc/qa-log.md"
+  echo '### AR-01 — test' >> "$dir/.ai-sdlc/qa-cases.md"
+  before=$(cd "$dir/.ai-sdlc" && cksum qa-log.md qa-cases.md)
+  out=$(bash "$INIT" --update "$dir" </dev/null 2>&1) || { fail "rc=$?"; echo "$out"; return; }
+  after=$(cd "$dir/.ai-sdlc" && cksum qa-log.md qa-cases.md)
+  if [ "$before" = "$after" ] && grep -qF 'kept      .ai-sdlc/qa-log.md (already present)' <<<"$out"; then pass; else fail; echo "$out"; fi
+}
+
+check_doctor_missing_qa_files_hint() {
+  local dir out rc ok=1
+  dir=$(mkinitfixture doctor_missing_qa_files_hint)
+  rm "$dir/.ai-sdlc/rules/qa-check.md"
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -qF 'FAIL ai_sdlc_files: missing .ai-sdlc/rules/qa-check.md (run sdlc-lifecycle init --update)' <<<"$out"; } \
+    || { fail "update hint rc=$rc"; ok=0; echo "$out"; }
+  dir=$(mkfixture doctor_missing_qa_files_hint_noinit)
+  out=$(bash "$DOCTOR" --project-only "$dir" 2>&1)
+  grep -qF '(run sdlc-lifecycle init)' <<<"$out" || { fail "init hint missing"; ok=0; echo "$out"; }
+  [ "$ok" = 1 ] && pass
+}
+
+check_doctor_node_info() {
+  local dir out ok=1
+  dir=$(mkinitfixture doctor_node_info)
+  out=$(bash "$DOCTOR" "$dir" 2>&1)
+  grep -q '^INFO node:' <<<"$out" || { fail "no INFO node line"; ok=0; echo "$out"; }
+  if ! PATH=/usr/bin:/bin command -v node >/dev/null 2>&1; then
+    out=$(PATH=/usr/bin:/bin /bin/bash "$DOCTOR" "$dir" 2>&1)
+    grep -qF 'INFO node: not found on PATH (needed only for the QA report)' <<<"$out" || { fail "no not-found text"; ok=0; echo "$out"; }
+  fi
+  [ "$ok" = 1 ] && pass
+}
+
 check_init_managed_one_stamped() {
   local dir
   dir=$(mkinitfixture init_managed_one_stamped)
   { managed_stamp generic; cat "$REPO/templates/generic/.ai-sdlc/rules/figma-check.md"; } > "$dir/.ai-sdlc/rules/figma-check.md"
+  { managed_stamp generic; cat "$REPO/templates/generic/.ai-sdlc/rules/qa-check.md"; } > "$dir/.ai-sdlc/rules/qa-check.md"
   rm "$dir/.ai-sdlc/rules/code-practices.md"
   bash "$INIT" --update "$dir" </dev/null >/dev/null 2>&1 || { fail "rc=$?"; return; }
   if managed_is "$dir" generic rules/code-practices.md; then pass; else fail; fi
