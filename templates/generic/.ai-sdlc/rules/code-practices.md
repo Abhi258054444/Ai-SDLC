@@ -9,7 +9,7 @@ Edit this file when a review or a correction shows a missing rule: one testable 
 - **CP-01** User-visible text, colours, sizes and styles live in the project's resource/theme/translation files; no hardcoded user-visible text or magic numbers in code or markup.
 - **CP-02** Variants of one screen (phone/tablet, mobile/desktop) share one logic/helper module; no logic copied between them.
 - **CP-03** Type-specific behaviour goes through the project's type enum or registry (see CP-22), not `if (type == X)` in screens.
-- **CP-04** Before a new screen, component or dialog, the design names the existing host it considered reusing and why it was or wasn't reused.
+- **CP-04** Before adding a new screen, component, dialog, helper, model, or storage key, search the codebase for existing hosts and any API payload/response field names to find existing models, API helpers, and persistence paths; reuse what exists and record in the design what was considered and why it was or wasn't reused.
 - **CP-05** Every new public function, enum/registry accessor and key constant has at least one production caller (grep proof in the review).
 
 ## Logging and errors
@@ -20,7 +20,7 @@ Edit this file when a review or a correction shows a missing rule: one testable 
 ## Screens
 - **CP-09** Every new screen applies safe-area, system-bar and keyboard insets the way the project does (see the profile).
 - **CP-10** Text uses the project's own font families and weights from Figma; no substitutes.
-- **CP-11** Icons and images are project assets exported from Figma; no platform stock icons and no remote Figma URLs.
+- **CP-11** Icons and images are project assets exported from Figma (including any parent container fill, stroke, and corner radius); no platform stock icons and no remote Figma URLs.
 - **CP-12** Controls that start async/API work, submit, or navigate/close screens have a double-tap/double-submit guard; never apply a cooldown guard to in-screen controls (carousel/pager steps, tab switches, chip/option toggles).
 - **CP-13** Back/navigation handling follows the project's pattern.
 

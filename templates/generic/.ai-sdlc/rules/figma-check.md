@@ -17,7 +17,7 @@ Edit this file when a mismatch slips through: add the check that would have caug
 - **FC-09** Check how rows **wrap** and their order (chip rows, button rows): the same items on the same lines as Figma (e.g. 2 / 2 / 3).
 - **FC-10** Check full-width rows reach the same left and right margins as Figma.
 - **FC-11** Check empty space: no extra **gap** or missing gap between sections, and above fixed bottom buttons.
-- **FC-12** Check colours, corner radii, strokes and selected/unselected styles.
+- **FC-12** Check colours, corner radii, strokes, selected/unselected styles, wrapper containers around icons/controls (never export only the inner glyph and drop its parent border/fill/radius), and internal alignment/gravity, padding, and element spacing inside cards, rows, and overlays (e.g. start-aligned vs centred).
 - **FC-13** Check every text string against Figma copy, word for word.
 - **FC-14** On the larger device or viewport, check the layout is the project's large-screen version (centred column or its own layout), not a stretched small-screen layout.
 

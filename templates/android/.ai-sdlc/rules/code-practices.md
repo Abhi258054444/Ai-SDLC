@@ -10,7 +10,7 @@ Edit this file when a review or a correction shows a missing rule: one testable 
 - **CP-01** Strings, colours, dimens and styles live in `res/values*`; no hardcoded user-visible text or magic numbers in Java/XML.
 - **CP-02** Phone and tablet (`*Tab`, `sw600dp`) share one logic/helper class; no logic copied between them.
 - **CP-03** Tool-specific behaviour goes through the project's tool enum (switch getters with a `default`, see CP-22), not `if (tool == X)` in screens.
-- **CP-04** Before a new Fragment/Adapter/BottomSheet, the design names the existing host it considered reusing and why it was or wasn't reused.
+- **CP-04** Before adding a new Fragment/Adapter/BottomSheet, helper, POJO, or `SessionManager` key, grep the codebase for existing hosts and any API payload/response field names (`@SerializedName`) to find existing POJOs, `*ApiHelper` callers, and `SessionManager` persistence paths; reuse what exists and record in the design what was considered and why it was or wasn't reused.
 - **CP-05** Every new public method, enum getter and `Extras` key has at least one production caller (grep proof in the review).
 
 ## Logging and errors
@@ -21,7 +21,7 @@ Edit this file when a review or a correction shows a missing rule: one testable 
 ## Screens
 - **CP-09** Every new screen applies system-bar and IME insets the way the project does (see the app profile).
 - **CP-10** Text uses the project's own `@font/*` families and weights from Figma; no substitutes.
-- **CP-11** Icons and images are project drawables exported from Figma; no `@android:drawable/*` and no remote Figma URLs.
+- **CP-11** Icons and images are project drawables exported from Figma (including any parent container fill, stroke, and corner radius); no `@android:drawable/*` and no remote Figma URLs.
 - **CP-12** Tap targets that start async/API work, submit, or navigate/finish screens (`startActivity`, `finish`, API calls) have a double-tap guard; never apply a cooldown guard to in-screen controls (`ViewPager`/`ViewPager2` paging, tab switches, chip/option toggles).
 - **CP-13** Back handling follows the project's `OnBackPressedCallback` pattern.
 
