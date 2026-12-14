@@ -1,6 +1,6 @@
 ---
 name: sdlc-lifecycle
-description: Start, resume, set up, check, or learn from a feature built with the Ai-SDLC lifecycle (superpowers brainstorming → writing-plans → subagent-driven-development → finishing, under 15 lifecycle rules). Use for "sdlc-lifecycle <feature request + Figma links>" to build a new feature, "sdlc-lifecycle resume" to continue one after a usage limit or a switch between Claude Code, OpenCode and Antigravity, "sdlc-lifecycle init" to set up a project, "sdlc-lifecycle doctor" to check one, and "sdlc-lifecycle learn [what was missed]" to turn a missed issue into a generalized, conflict-checked rule.
+description: Start, resume, set up, check, or learn from a feature built with the Ai-SDLC lifecycle (superpowers brainstorming → writing-plans → subagent-driven-development → finishing, under 15 lifecycle rules). Use for "sdlc-lifecycle <feature request + Figma links>" to build a new feature, "sdlc-lifecycle resume" to continue one after a usage limit or a switch between Claude Code, OpenCode and Antigravity, "sdlc-lifecycle init" to set up a project, "sdlc-lifecycle doctor" to check one, "sdlc-lifecycle fix \"<issue>\"" to fix an issue found after handoff, and "sdlc-lifecycle learn [what was missed]" to turn a missed issue into a generalized, conflict-checked rule.
 ---
 
 # SDLC lifecycle
@@ -72,29 +72,35 @@ Argument: `resume`, `init`, `doctor`, `learn` or `fix` → that mode. Anything e
 3. Follow superpowers:subagent-driven-development's resume rules: tasks with a `Task N: complete` line are done;
    continue at the first task without one. Never redo completed work. Keep the commit trailer the earlier tasks
    used (rule 9). The ledger lives in the project, so this works from any of the three tools.
-4. If every task is complete, continue at the final review, the first QA step without its ledger line (rule 14;
-   a QA round without its line is re-run), or finishing, whichever has no ledger line.
+4. If every task is complete, continue at the first stage without a ledger line, in order: final review → QA
+   steps (rule 14; a QA round without its line is re-run) → finishing.
 
 ## fix
 
 `sdlc-lifecycle fix "<issue>"` (screenshots or video welcome): an issue the user found after handoff (rule 15).
+Resuming a `fix` ledger: continue at its first unfinished step and read `START` and `snapshot` from it; never
+re-record `START`.
 
-1. **Start checks** as above, but rule 12's clean-project check is skipped except for the user's own uncommitted
-   edits (rule 15). Context: the feature's spec, plan, `docs/superpowers/qa/<feature>/` and
+1. **Start checks** as above, but rule 12's clean-project check is skipped except for the user's own unstaged or
+   unrelated edits, which are not the staged feature (rule 15). Find the feature the issue belongs to (its spec,
+   plan and `docs/superpowers/qa/<feature>/`); if more than one could match, ask which. Context also includes
    `backup/<branch>-<sha>`. The plan workspace is gone, so keep a ledger at
    `.superpowers/sdd/<feature>-fix/progress.md`.
-2. **Log it.** Add `ESC-nn` to `.ai-sdlc/qa-log.md`: type, and which test case or check should have caught it. The
+2. **Git start** (rule 15), before any fix: record `START = HEAD`; if the feature is in the rule-8 state
+   (staged), commit it as a snapshot. Write `START: <sha>` and `snapshot: yes|no` into the fix ledger.
+3. **Log it.** Add `ESC-nn` to `.ai-sdlc/qa-log.md`: type, and which test case or check should have caught it. The
    QA-author or QA agent answers "why it was missed", not the user.
-3. **Test case.** If none covers it, the QA-author adds a `TC-Ann` marked "added after handoff" (no gate; shown in
+4. **Test case.** If none covers it, the QA-author adds a `TC-Ann` marked "added after handoff" (no gate; shown in
    the final message).
-4. **Loop** under rule 14 for this issue, max 10 rounds. Carry the reopen counts from `qa-results.jsonl`; a user's
+5. **Loop** under rule 14 for this issue, max 10 rounds. Carry the reopen counts from `qa-results.jsonl`; a user's
    "still same issue" is written as a `fail` line (round = the latest QA round of that feature plus one) before
    the next fix, so the count is right; at 2 reopens → debug mode. The `Reopened:` field of the `ESC-nn` entry
    mirrors that count.
-5. **Git** per rule 15: record `START`, snapshot if the feature is staged, never reset below `START`, end with the
-   `backup/…` branch and `git reset --soft START`, unstage `docs/superpowers/`; no push.
 6. **Report.** After every round regenerate it: `bash <plugin>/scripts/qa-report.sh docs/superpowers/qa/<feature>`.
-7. **Final message** lists the `ESC-nn` id, the `TC-Ann` added, the rounds used and the debug-mode root cause, if any.
+7. **Git end** (rule 15): never reset below `START`; create the `backup/…` branch, `git reset --soft START`,
+   unstage `docs/superpowers/`; no push.
+8. **Close.** Write `QA: complete (P pass, B blocked, K parked; rounds used R)` to the fix ledger. The final
+   message lists the `ESC-nn` id, the `TC-Ann` added, the rounds used and the debug-mode root cause, if any.
 
 ## init
 
@@ -112,7 +118,7 @@ and `TODO(user):` lines and run `doctor`. The user commits `.ai-sdlc/`.
 
 Run `bash <plugin>/scripts/doctor.sh` from the project: it checks every installed tool (`--tool <name>` checks only
 that tool, `--project-only` skips the per-tool checks). For every
-`FAIL` line, explain what it means and the fix (e.g. `ai_sdlc_files` → run `init`; `rules_stamp_current` or
+`FAIL` line, explain what it means and the fix (e.g. `ai_sdlc_files` → run `init`, or `init --update` when its hint says so; `rules_stamp_current` or
 `managed_rules_current` → `init --update`; `superpowers_single_pinned` → reinstall with `<plugin>/scripts/install.sh` for that tool). Report
 `INFO` lines without treating them as failures. Change nothing unless the user asks.
 
@@ -126,10 +132,12 @@ Manual-only mode (never auto-triggered during normal fixes). Turns a specific is
    - Check whether an existing rule already covers it, whether two rules/skills contradict each other (or a brief omitted the rule), and whether the new rule would conflict with anything existing. Prefer resolving the conflict or tightening an existing rule over adding a duplicate.
 3. **Classify where it belongs.**
    - **One feature only:** note it in that feature's design doc (no rule file change).
-   - **A QA miss** (rule 10): a generic one tightens or adds a `QA-nn` in the plugin's `qa-check.md` (the `Ai-SDLC` repo); an app-specific one becomes an `AR-nn` in the project's `.ai-sdlc/qa-cases.md`; one feature only goes in that feature's spec. Then fill the `Became:` field of its `qa-log.md` entry.
+   - **A QA miss** (rule 10): a generic one tightens or adds a `QA-nn` in the plugin's `qa-check.md` (the `Ai-SDLC` repo); an app-specific one becomes an `AR-nn` in the project's `.ai-sdlc/qa-cases.md`; one feature only goes in that feature's spec.
    - **A fact about this app only** (its tool enum, shared hosts, flavors, build or device setup): `<project>/.ai-sdlc/profile.md` or `rules/test-environment.md`.
    - **A rule (all projects):** the `Ai-SDLC` git source repo (`lifecycle-rules.md`, a skill, or `templates/`); a plugin release plus `init --update` in each project carries it everywhere. Never edit the installed plugin cache/vendor directory (`<plugin>` when installed as a cache), and never edit a project's plugin-managed `rules/code-practices.md` or `rules/figma-check.md`.
 4. **Propose naturally and wait.** Present the **Problem**, any **Conflict or gap found** (when applicable), the **Generalized solution**, and **Where it belongs**, then ask the user before making any edits.
 5. **Apply only after confirmation.**
    - *An app fact:* edit that project's `.ai-sdlc/profile.md` or `rules/test-environment.md` directly.
+   - *An app-specific QA miss:* add the `AR-nn` to the project's `.ai-sdlc/qa-cases.md`.
+   - *A `qa-log.md` entry:* fill its `Became:` field.
    - *A rule (`Ai-SDLC`):* if the working repo is `Ai-SDLC`, edit it locally and run `bash tests/run.sh`. If inside an app repo, ask for the local `Ai-SDLC` repo path (or output the ready-to-apply change if inaccessible). Never `git push` or cut a release unless the user explicitly asks to push/release (following `UPGRADE.md`).
