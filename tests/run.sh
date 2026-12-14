@@ -100,12 +100,15 @@ check_rules_complete() {
 check_skill_modes() {
   local f="$REPO/skills/sdlc-lifecycle/SKILL.md" h ok=1
   [ -f "$f" ] || { fail "missing $f"; return; }
-  for h in '## start' '## resume' '## init' '## doctor' '## learn'; do
+  for h in '## start' '## resume' '## init' '## doctor' '## learn' '## fix'; do
     grep -qx -- "$h.*" "$f" || { fail "missing heading $h"; ok=0; }
   done
   grep -qF 'git rev-parse --show-toplevel' "$f" || { fail "missing git rev-parse --show-toplevel"; ok=0; }
   grep -qF 'managed_rules_current' "$f" || { fail "SKILL.md does not mention managed_rules_current"; ok=0; }
   grep -qF 'profile.md` or `test-environment.md' "$f" || { fail "SKILL.md init does not say what --update never overwrites"; ok=0; }
+  for h in 'qa-check.md' 'qa-log.md' 'QA: complete' 'qa-report.sh' 'TC-A'; do
+    grep -qF -- "$h" "$f" || { fail "SKILL.md missing: $h"; ok=0; }
+  done
   grep -qF 'since `init --update` skips' "$f" && { fail "SKILL.md still says init --update skips rules"; ok=0; }
   [ "$ok" = 1 ] && pass
 }

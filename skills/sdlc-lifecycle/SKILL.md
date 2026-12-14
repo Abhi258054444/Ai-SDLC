@@ -1,6 +1,6 @@
 ---
 name: sdlc-lifecycle
-description: Start, resume, set up, check, or learn from a feature built with the Ai-SDLC lifecycle (superpowers brainstorming → writing-plans → subagent-driven-development → finishing, under 12 lifecycle rules). Use for "sdlc-lifecycle <feature request + Figma links>" to build a new feature, "sdlc-lifecycle resume" to continue one after a usage limit or a switch between Claude Code, OpenCode and Antigravity, "sdlc-lifecycle init" to set up a project, "sdlc-lifecycle doctor" to check one, and "sdlc-lifecycle learn [what was missed]" to turn a missed issue into a generalized, conflict-checked rule.
+description: Start, resume, set up, check, or learn from a feature built with the Ai-SDLC lifecycle (superpowers brainstorming → writing-plans → subagent-driven-development → finishing, under 15 lifecycle rules). Use for "sdlc-lifecycle <feature request + Figma links>" to build a new feature, "sdlc-lifecycle resume" to continue one after a usage limit or a switch between Claude Code, OpenCode and Antigravity, "sdlc-lifecycle init" to set up a project, "sdlc-lifecycle doctor" to check one, and "sdlc-lifecycle learn [what was missed]" to turn a missed issue into a generalized, conflict-checked rule.
 ---
 
 # SDLC lifecycle
@@ -15,7 +15,7 @@ each tool, and how skill names, subagents and todo lists map per tool: `referenc
 `references/lifecycle-rules.md` (its source), written by `init`. The rules take precedence over the superpowers
 skills. Read the project copy before step 1; do not restate the rules, follow them. Rule numbers below refer to it.
 
-Argument: `resume`, `init`, `doctor` or `learn` → that mode. Anything else → `start`; the argument is the feature request.
+Argument: `resume`, `init`, `doctor`, `learn` or `fix` → that mode. Anything else → `start`; the argument is the feature request.
 
 ## Start checks (start and resume)
 
@@ -27,13 +27,16 @@ Argument: `resume`, `init`, `doctor` or `learn` → that mode. Anything else →
      `.ai-sdlc/` the lifecycle does not run.
    - `rules_stamp_current` or `managed_rules_current` FAIL (project rules older than the plugin) → offer
      `init --update`.
+   - `ai_sdlc_files` FAIL whose hint is `init --update` (the project has `lifecycle-rules.md` but lacks the QA
+     files) → offer `init --update`, as for `managed_rules_current`; a hint of `init` → offer `init`.
    - `plugin_older_than_project` INFO → the project was updated by a newer plugin in another tool; tell the user to
      update the ai-sdlc plugin in this tool, and continue.
    - Any other FAIL → stop, explain it as in `doctor` below.
    - INFO lines (e.g. `adb`/`emulator` not found, `TODO(user):` count) do not stop the run; note them.
 2. **Project files.** Read `.ai-sdlc/lifecycle-rules.md`, `.ai-sdlc/profile.md`, `.ai-sdlc/rules/code-practices.md`,
-   `.ai-sdlc/rules/figma-check.md` and `.ai-sdlc/rules/test-environment.md` now; the rule-file paths go into every
-   helper brief later (rule 7). A `TODO(user):` that the feature needs is asked before the design gate, never guessed.
+   `.ai-sdlc/rules/figma-check.md`, `.ai-sdlc/rules/test-environment.md`, `.ai-sdlc/rules/qa-check.md` and
+   `.ai-sdlc/qa-cases.md` now; the rule-file paths go into every helper brief later (rule 7), and the `qa-check.md`
+   and `qa-cases.md` paths into the QA briefs (rule 13). A `TODO(user):` that the feature needs is asked before the design gate, never guessed.
    For an Android project also read `<plugin>/reference/android-architecture.md`.
 
 ## start
@@ -50,22 +53,48 @@ Argument: `resume`, `init`, `doctor` or `learn` → that mode. Anything else →
    `git switch -c feature/<short-topic>`. Work in this folder (no worktree unless chosen in step 3).
 5. **Run the lifecycle** under `.ai-sdlc/lifecycle-rules.md`, in order:
    1. superpowers:brainstorming (gate 1: the user approves the design doc). With a Figma link, map every frame to
-      a screen first (rule 4).
-   2. superpowers:writing-plans (gate 2: the user approves the plan). Every UI task gets a visual-check step
-      (rule 5). Execution method: subagent-driven, unless the user chose otherwise.
-   3. superpowers:subagent-driven-development: no questions from here (rules 1–3, 6, 7).
+      a screen first (rule 4). The design adds the Testable behaviours section (rule 13).
+   2. superpowers:writing-plans, then the QA-author dispatch (rule 13); gate 2: the user approves the plan and the
+      test cases together. Every UI task gets a visual-check step (rule 5). Execution method: subagent-driven,
+      unless the user chose otherwise.
+   3. superpowers:subagent-driven-development: no questions from here (rules 1–3, 6, 7). After its final review:
+      the QA stage and fix loop (rules 13–14), then the report (`bash <plugin>/scripts/qa-report.sh
+      docs/superpowers/qa/<feature>`).
    4. superpowers:finishing-a-development-branch: the ending in rule 8.
 
 ## resume
 
 1. Run the start checks.
 2. Find the unfinished ledgers: `<project>/.superpowers/sdd/*/progress.md` whose plan still has a task, the final
-   review or finishing without a `complete` line. Take the newest; if more than one is unfinished, ask which.
+   review, QA or finishing without a `complete` line; a ledger is unfinished while it lacks `QA: complete`.
+   `fix` ledgers (`*-fix/progress.md`) are resumed in `fix` mode. Take the newest; if more than one is unfinished, ask which.
    The ledger's first line names the plan.
 3. Follow superpowers:subagent-driven-development's resume rules: tasks with a `Task N: complete` line are done;
    continue at the first task without one. Never redo completed work. Keep the commit trailer the earlier tasks
    used (rule 9). The ledger lives in the project, so this works from any of the three tools.
-4. If every task is complete, continue at the final review or at finishing, whichever has no ledger line.
+4. If every task is complete, continue at the final review, the first QA step without its ledger line (rule 14;
+   a QA round without its line is re-run), or finishing, whichever has no ledger line.
+
+## fix
+
+`sdlc-lifecycle fix "<issue>"` (screenshots or video welcome): an issue the user found after handoff (rule 15).
+
+1. **Start checks** as above, but rule 12's clean-project check is skipped except for the user's own uncommitted
+   edits (rule 15). Context: the feature's spec, plan, `docs/superpowers/qa/<feature>/` and
+   `backup/<branch>-<sha>`. The plan workspace is gone, so keep a ledger at
+   `.superpowers/sdd/<feature>-fix/progress.md`.
+2. **Log it.** Add `ESC-nn` to `.ai-sdlc/qa-log.md`: type, and which test case or check should have caught it. The
+   QA-author or QA agent answers "why it was missed", not the user.
+3. **Test case.** If none covers it, the QA-author adds a `TC-Ann` marked "added after handoff" (no gate; shown in
+   the final message).
+4. **Loop** under rule 14 for this issue, max 10 rounds. Carry the reopen counts from `qa-results.jsonl`; a user's
+   "still same issue" is written as a `fail` line (round = the latest QA round of that feature plus one) before
+   the next fix, so the count is right; at 2 reopens → debug mode. The `Reopened:` field of the `ESC-nn` entry
+   mirrors that count.
+5. **Git** per rule 15: record `START`, snapshot if the feature is staged, never reset below `START`, end with the
+   `backup/…` branch and `git reset --soft START`, unstage `docs/superpowers/`; no push.
+6. **Report.** After every round regenerate it: `bash <plugin>/scripts/qa-report.sh docs/superpowers/qa/<feature>`.
+7. **Final message** lists the `ESC-nn` id, the `TC-Ann` added, the rounds used and the debug-mode root cause, if any.
 
 ## init
 
@@ -92,11 +121,12 @@ that tool, `--project-only` skips the per-tool checks). For every
 Manual-only mode (never auto-triggered during normal fixes). Turns a specific issue the harness missed into a generalized, conflict-checked rule:
 
 1. **Identify the miss.** Use the argument passed to `learn` or the fix/correction just handled in this conversation. If neither gives enough context, ask in one short question what the harness missed; never guess.
-2. **Generalize and check for conflicts.** Read `.ai-sdlc/lifecycle-rules.md`, `AGENTS.md`, the matching `.ai-sdlc/rules/*` file + `.ai-sdlc/profile.md`, and any relevant `SKILL.md` for that step:
+2. **Generalize and check for conflicts.** Read `.ai-sdlc/lifecycle-rules.md`, `AGENTS.md`, the unresolved `.ai-sdlc/qa-log.md` entries (no `Became:` yet), the matching `.ai-sdlc/rules/*` file + `.ai-sdlc/profile.md`, and any relevant `SKILL.md` for that step:
    - Frame the fix for the general class of problems, not one screen or feature.
    - Check whether an existing rule already covers it, whether two rules/skills contradict each other (or a brief omitted the rule), and whether the new rule would conflict with anything existing. Prefer resolving the conflict or tightening an existing rule over adding a duplicate.
 3. **Classify where it belongs.**
    - **One feature only:** note it in that feature's design doc (no rule file change).
+   - **A QA miss** (rule 10): a generic one tightens or adds a `QA-nn` in the plugin's `qa-check.md` (the `Ai-SDLC` repo); an app-specific one becomes an `AR-nn` in the project's `.ai-sdlc/qa-cases.md`; one feature only goes in that feature's spec. Then fill the `Became:` field of its `qa-log.md` entry.
    - **A fact about this app only** (its tool enum, shared hosts, flavors, build or device setup): `<project>/.ai-sdlc/profile.md` or `rules/test-environment.md`.
    - **A rule (all projects):** the `Ai-SDLC` git source repo (`lifecycle-rules.md`, a skill, or `templates/`); a plugin release plus `init --update` in each project carries it everywhere. Never edit the installed plugin cache/vendor directory (`<plugin>` when installed as a cache), and never edit a project's plugin-managed `rules/code-practices.md` or `rules/figma-check.md`.
 4. **Propose naturally and wait.** Present the **Problem**, any **Conflict or gap found** (when applicable), the **Generalized solution**, and **Where it belongs**, then ask the user before making any edits.
