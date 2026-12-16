@@ -17,4 +17,4 @@ Used by implementers for builds/tests and by every device check. Unknowns are `T
 - **TE-08** TODO(user): test account logins to use (and whether each device should use a different one).
 - **TE-09** Purchase/subscription and first-run (intro/onboarding) flags.
   TODO(user): how to switch them for testing without wiping all app data.
-- **TE-10** When a check can't run because of app state (credits, login), record it as a blocker in the ledger; never fake the result.
+- **TE-10** Try the documented setup steps first (TE-03, TE-05–TE-09). When a check still can't run because of app state or an external limit (credits, login, API, device), record it as a blocker in the ledger (`QA: paused`) so QA can ask the user to unblock; never fake the result.

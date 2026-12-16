@@ -18,7 +18,7 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 
 ## Record
 - **QA-11** Append one JSON line per id, device and round to `qa-results.jsonl` (one JSON object per line) with fields `id, title, device, round, status, priority, video, screenshot, figma, evidence, log, fix_commit, debug`; `status` is one of `pass | fail | blocked | not-run | parked`.
-- **QA-12** Return to the main agent only: counts per status and the failed/blocked ids.
+- **QA-12** Return to the main agent only: counts per status and the failed/blocked/not-run ids.
 
 ## Standing checks
 - **QA-13** Every flow's request or stored data carries every input the spec's Testable behaviours list for it (check the request log line).

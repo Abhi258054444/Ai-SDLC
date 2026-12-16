@@ -48,7 +48,7 @@ Disabling `superpowers@claude-plugins-official` ensures only the pinned `superpo
 
 ```bash
 opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2
-opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.5.0
+opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.6.0
 ```
 
 ### Antigravity
@@ -60,8 +60,8 @@ git clone --branch v7.0.2 --depth 1 https://github.com/obra/superpowers.git "$HO
 agy plugin uninstall superpowers   # if a marketplace copy is installed
 agy plugin install "$HOME/.ai-sdlc/vendor/superpowers-7.0.2"
 
-git clone --branch v1.5.0 --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git "$HOME/.ai-sdlc/vendor/ai-sdlc-1.5.0"
-agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.5.0"
+git clone --branch v1.6.0 --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git "$HOME/.ai-sdlc/vendor/ai-sdlc-1.6.0"
+agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.6.0"
 ```
 
 ### Verify installation
@@ -131,7 +131,7 @@ After the whole-branch review, the lifecycle tests the feature on real emulators
 
 **What you approve at Gate 2:** the plan and the test cases. The test cases are written by a fresh QA-author agent, before any code, from the design doc, Figma frames and API docs only.
 
-**The loop:** the QA agent runs every test case (TC), the standing checks (`QA-13`…`QA-18`) and the app regression cases (`AR-nn`), on the phone first and then the tablet (one emulator at a time), recording a video, a screenshot and a log per test case per device. All failures of a round go to one fix agent, then a scoped review, then QA re-tests them. Maximum 10 rounds. When every P1/P2 case passes, QA does one full re-run. Items still open at round 10 are parked and listed for you.
+**The loop:** the QA agent runs every test case (TC), the standing checks (`QA-13`…`QA-18`) and the app regression cases (`AR-nn`), on the phone first and then the tablet (one emulator at a time), recording a video, a screenshot and a log per test case per device. If an external blocker (such as missing credits, API, or device) remains after trying documented setup steps, QA pauses at preflight (when nothing can run) or right after the round (`QA: paused`) and asks you once to unblock before continuing. All failures of a round go to one fix agent, then a scoped review, then QA re-tests them. Maximum 10 rounds. When every P1/P2 case passes, QA does one full re-run. Items still open at round 10 are parked and listed for you.
 
 **Debug mode:** an issue reopened twice switches to debug mode: capture logcat first, reproduce, read the log, find the root cause, then fix.
 

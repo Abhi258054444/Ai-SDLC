@@ -74,7 +74,9 @@ Argument: `resume`, `init`, `doctor`, `learn` or `fix` → that mode. Anything e
    continue at the first task without one. Never redo completed work. Keep the commit trailer the earlier tasks
    used (rule 9). The ledger lives in the project, so this works from any of the three tools.
 4. If every task is complete, continue at the first stage without a ledger line, in order: final review → QA
-   steps (rule 14; a QA round without its line is re-run) → finishing.
+   steps (rule 14; a QA round without its line is re-run; if paused with `QA: paused — ...`, re-run preflight and
+   continue with the rule-14 fix if `fail` ids exist, else re-test the unblocked `not-run` and `blocked` ids in the
+   next round) → finishing.
 
 ## fix
 
@@ -96,7 +98,7 @@ re-record `START`.
    (`references/qa-author-prompt.md`): it appends one `TC-Ann` marked "added after handoff" (no gate; shown in the
    final message) and returns `TCS: added TC-Ann — missed because: <one line>`; copy that line into the `ESC-nn`
    entry's `missed because:`.
-5. **Loop** under rule 14 for this issue. Fix-mode QA rounds continue from the feature's highest round in
+5. **Loop** under rule 14 for this issue (including Smart Pause if an external blocker stops preflight or leaves required TCs `not-run` after a QA round). Fix-mode QA rounds continue from the feature's highest round in
    `qa-results.jsonl` (next round = highest + 1, including the user-report line, which takes its own round
    number); the per-issue cap of 10 rounds is counted in the fix ledger. Every QA dispatch is preceded by the
    rule-13 preflight (build and install the current debug build, check the device). Carry the reopen counts from

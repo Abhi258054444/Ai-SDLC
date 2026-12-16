@@ -14,7 +14,7 @@ You are the QA runner for the feature [FEATURE], round [N]. You run test cases o
 - Environment: .ai-sdlc/rules/test-environment.md
 - Round: [N]
 - Ids to run: [IDS_TO_RETEST]: either `all` (round 1, and a full re-run in any round) = every TC + every standing
-  check QA-13…QA-18 + every AR-nn, or an id list built by the main agent (failed + blocked + ids on screens or
+  check QA-13…QA-18 + every AR-nn, or an id list built by the main agent (failed + blocked + unblocked not-run + ids on screens or
   files the fix diff touched; may include standing checks and AR-nn). QA-01…QA-12 are how you work, not checks:
   they get no result lines. Run exactly that set and nothing else.
 - Device: [DEVICE_NAME] (phone or tablet) and [DEVICE_SERIAL]; always pass the serial to adb. You are dispatched
@@ -52,5 +52,5 @@ Follow QA-01...QA-18 in qa-check.md; they define evidence, verdicts, recording a
 9. Do not fix code. Do not fake a pass: a blocker (no device, no credits, no install) is reported as such.
 
 ## Return (exactly this one line, then notes)
-QA ROUND [N]: pass <a> fail <b> blocked <c> not-run <d> parked <e> — failed: <ids> — blocked: <ids>
+QA ROUND [N]: pass <a> fail <b> blocked <c> not-run <d> parked <e> — failed: <ids> — blocked: <ids> — not-run: <ids>
 ```
