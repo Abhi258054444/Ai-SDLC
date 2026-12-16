@@ -1,4 +1,4 @@
-<!-- ai-sdlc lifecycle rules v1.6.0 -->
+<!-- ai-sdlc lifecycle rules v1.6.1 -->
 # Ai-SDLC lifecycle rules
 
 These rules govern every feature built with the `sdlc-lifecycle` skill. They take precedence over the superpowers
@@ -15,7 +15,7 @@ Terms: **project** = `git rev-parse --show-toplevel` of the working directory. *
    Why: otherwise rule 1 and the user's global instructions contradict each other mid-run.
 3. **Blockers: park during build, Smart Pause during QA.** A missing API, missing credentials, a conflict with Figma or an environment limit (e.g. no device available, not enough account credits, no credits for QA, no recording command): during implementation (or when an issue cannot be unblocked), write it in the ledger, finish everything else, and list all blockers in the final report. During QA (rules 13–15), try the documented setup/recovery steps first (`test-environment.md` TE-03, TE-05–TE-09); if still blocked by an external resource, pause at QA preflight when nothing can run, or finish the round's unblocked TCs and pause right after that round (`QA: paused — <why> (unblock: <ids>)`) to ask the user once to unblock before continuing. Never fake a result to get past one.
    Why: one blocker must not stop the other tasks.
-4. **Brainstorming maps Figma.** With a Figma link, list every frame (node id) and map it to an app screen (new / reused) before writing the design. Raise every difference from Figma as a question; never decide one silently.
+4. **Brainstorming maps Figma.** With a Figma link, list every frame (node id) and map it to an app screen (new / reused) before writing the design. Before marking any frame, dialog, or sheet as `new`, grep the codebase by its **visible Figma UI copy** (titles, CTAs, option labels) and sibling-feature names—not just the new feature's name—so existing screens/sheets carrying an earlier feature's prefix are reused. Raise every difference from Figma as a question; never decide one silently.
    Why: a feature's design drifted from Figma in three places until the user corrected it.
 5. **Every UI task has a visual check.** writing-plans gives each task that adds or changes a screen a final step that follows `.ai-sdlc/rules/figma-check.md` on the devices `.ai-sdlc/rules/test-environment.md` names (e.g. a phone and a tablet emulator).
    Why: the user had to ask for visual checks during planning.
