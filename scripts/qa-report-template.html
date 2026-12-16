@@ -26,9 +26,12 @@ h1 { font-size:20px; margin:0 0 12px; }
 .s-pass { color:var(--pass); } .s-fail { color:var(--fail); } .s-blocked { color:var(--blocked); }
 .s-parked { color:var(--parked); } .s-not-run { color:var(--notrun); }
 .body { padding:8px 12px 12px; border-top:1px solid var(--line); }
-.media { display:flex; flex-wrap:wrap; gap:12px; margin:8px 0; }
-.media figure { margin:0; max-width:320px; }
-.media video, .media img { max-width:100%; max-height:420px; border:1px solid var(--line); border-radius:4px; }
+.media { display:flex; flex-wrap:wrap; gap:12px; margin:8px 0; align-items:flex-start; }
+.compare-pair { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; width:100%; }
+.media figure { margin:0; }
+.media video, .media img { width:100%; max-width:340px; max-height:460px; object-fit:contain; border:1px solid var(--line); border-radius:4px; background:#000; display:block; }
+.missing-warn { color:var(--fail); font-size:12px; margin-top:4px; }
+.banner-warn { border:1px solid var(--blocked); background:var(--card); color:var(--blocked); border-radius:6px; padding:8px 12px; margin-bottom:12px; font-size:13px; }
 .muted { color:var(--muted); }
 pre { white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:4px; padding:8px; margin:4px 0; }
 table { border-collapse:collapse; margin-top:8px; }
@@ -74,7 +77,10 @@ h2 { font-size:16px; margin:24px 0 8px; }
       return '<span class="chip s-' + s + '">' + esc(STATUS_LABEL[s]) + ' ' + esc(data.totals[s] || 0) + '</span>';
     }).join('') +
     '<span class="chip">Rounds used ' + esc(data.rounds) + '</span>' +
-    '<span class="chip">Debugged ' + esc(data.debugged) + '</span>';
+    '<span class="chip">Debugged ' + esc(data.debugged) + '</span>' +
+    (data.missingFiles && data.missingFiles.length
+      ? '<span class="chip s-fail">Missing media ' + esc(data.missingFiles.length) + '</span>'
+      : '');
 
   var bar = document.getElementById('bar');
   bar.innerHTML = FILTERS.map(function (f) {
@@ -86,10 +92,32 @@ h2 { font-size:16px; margin:24px 0 8px; }
   });
   document.getElementById('q').addEventListener('input', function (e) { query = e.target.value.toLowerCase(); render(); });
 
+  function imgTag(src, alt) {
+    return '<img loading="lazy" src="' + esc(src) + '" data-src="' + esc(src) + '" alt="' + esc(alt) +
+      '" onerror="this.nextElementSibling.textContent=\'Missing image: \' + this.dataset.src">' +
+      '<div class="missing-warn"></div>';
+  }
+
   function media(d) {
-    var video = d.video ? '<video controls preload="none" src="' + esc(d.video) + '"></video>' : '<span class="muted">no video</span>';
-    var shot = d.screenshot ? '<img loading="lazy" src="' + esc(d.screenshot) + '" alt="screenshot">' : '<span class="muted">no screenshot</span>';
-    return '<div class="media"><figure>' + video + '</figure><figure>' + shot + '</figure></div>';
+    var figmaImgs = (d.figmaImages && d.figmaImages.length)
+      ? d.figmaImages
+      : (d.figmaImage ? [{ id: d.figma, path: d.figmaImage }] : []);
+    var shotHtml = d.screenshot
+      ? '<figure><figcaption class="muted">Real UI</figcaption>' + imgTag(d.screenshot, 'Real UI screenshot') + '</figure>'
+      : '<figure><span class="muted">no screenshot</span></figure>';
+    var figmaHtml = figmaImgs.map(function (fg) {
+      return '<figure><figcaption class="muted">Figma ' + esc(fg.id) + '</figcaption>' + imgTag(fg.path, 'Figma ' + fg.id) + '</figure>';
+    }).join('');
+    var compareHtml = figmaHtml
+      ? '<div class="compare-pair">' + shotHtml + figmaHtml + '</div>'
+      : shotHtml;
+    var posterAttr = d.screenshot ? ' poster="' + esc(d.screenshot) + '"' : '';
+    var videoHtml = d.video
+      ? '<figure><figcaption class="muted">Recording</figcaption><video controls preload="metadata"' + posterAttr +
+        ' src="' + esc(d.video) + '" data-src="' + esc(d.video) + '" onerror="this.nextElementSibling.textContent=\'Video failed to load: \' + this.dataset.src"></video>' +
+        '<div class="missing-warn"></div></figure>'
+      : '<figure><span class="muted">no video</span></figure>';
+    return '<div class="media">' + compareHtml + videoHtml + '</div>';
   }
 
   function detail(item) {
@@ -99,8 +127,7 @@ h2 { font-size:16px; margin:24px 0 8px; }
     Object.keys(item.deviceStatus).forEach(function (name) {
       var d = item.deviceStatus[name];
       html += '<h3>' + esc(name) + ' ' + badge(d.status) + (d.round ? ' <span class="muted">round ' + esc(d.round) + '</span>' : '') + '</h3>' + media(d);
-      if (d.figma && d.figmaImage) html += '<div>Figma: ' + esc(d.figma) + '</div><div class="media"><figure><img loading="lazy" src="' + esc(d.figmaImage) + '" alt="Figma frame"></figure></div>';
-      else if (d.figma) html += '<div>Figma: ' + esc(d.figma) + '</div>';
+      if (d.figma && (!d.figmaImages || !d.figmaImages.length) && !d.figmaImage) html += '<div>Figma: ' + esc(d.figma) + '</div>';
       if (d.evidence) html += '<div>Evidence:</div><pre>' + esc(d.evidence) + '</pre>';
       html += '<div>Log: ' + (d.log ? esc(d.log) : '<span class="muted">none</span>') + '</div>';
     });

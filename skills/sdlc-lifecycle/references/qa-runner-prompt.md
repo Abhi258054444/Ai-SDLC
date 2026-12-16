@@ -35,14 +35,15 @@ Follow QA-01...QA-18 in qa-check.md; they define evidence, verdicts, recording a
 2. Run every id in your set, for your device, in id order (all of them before reporting; never stop at the first
    failure): TCs, then the standing checks (QA-13…QA-18) and regression cases (AR-nn) that are in the set.
 3. Per id, write evidence under docs/superpowers/qa/[FEATURE]/ at the QA-06 paths:
-   videos/<id>-[DEVICE_NAME]-r[N].mp4, shots/<id>-[DEVICE_NAME]-r[N].png, logs/<id>-[DEVICE_NAME]-r[N].log (only
-   matching lines).
+   `videos/<id>-[DEVICE_NAME]-r[N].mp4`, `shots/<id>-[DEVICE_NAME]-r[N].png`, `logs/<id>-[DEVICE_NAME]-r[N].log` (only
+   matching lines). Bound long device/shell steps with short timeouts and hierarchy dumps so a stuck screen never hangs indefinitely.
 4. Save the adb steps you ran as flows/<id>.sh so they can be replayed (QA-10).
-5. Judge from the screenshot and log only; never read the videos. No evidence means `fail` ("no evidence").
+5. Judge from **both** the screenshot vs Figma PNG side-by-side (`FC-06`…`FC-14`) **and** the log; never read the videos. No evidence means `fail` ("no evidence"). **"Pass with minor note" is forbidden**: any unapproved visual drift, wrong proportions/borders/alignment, washed-out blur overlay, swapped placeholder asset, or leaked copy from another feature MUST be `fail`.
 6. A TC whose "Depends on" failed is `blocked`, not failed. Anything you cannot run is `not-run` with the reason.
    `parked-by-design` TCs are recorded as `parked`.
 7. Append one line per id, for your device, to docs/superpowers/qa/[FEATURE]/qa-results.jsonl in the QA-11 format
    (fields id, title, device, round, status, priority, video, screenshot, figma, evidence, log, fix_commit, debug).
+   Record `video`, `screenshot`, and `log` paths **relative to `docs/superpowers/qa/[FEATURE]/`** (i.e. `videos/...`, `shots/...`, `logs/...` — **never** `docs/superpowers/qa/[FEATURE]/...`, or the HTML report will double the path and break media loading).
    Never rewrite earlier lines. `fix_commit` = the fix this line tests: that id's fix commit from [FIXES], and
    `debug` = its root-cause file path if debug mode ran; otherwise null (round 1, and ids with no fix yet). This
    matters: each round in which an id fails with `fix_commit` set counts as one reopen (phone and tablet in the

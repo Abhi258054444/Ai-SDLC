@@ -71,12 +71,56 @@ function str(value) {
   return value === undefined || value === null ? '' : String(value);
 }
 
-// Figma frame image for a node id: figma/<id with ':' replaced by '-'>.png, only if the file exists.
-function figmaImagePath(figma) {
-  const name = str(figma).replace(/:/g, '-');
-  if (!/^[A-Za-z0-9._-]+$/.test(name) || name.startsWith('.')) return '';
-  const rel = 'figma/' + name + '.png';
-  return fs.existsSync(path.join(qaDir, rel)) ? rel : '';
+// Normalize media/log paths so qa-report.html (inside qaDir) always receives <qaDir>-relative links,
+// even if qa-results.jsonl recorded a repo-root prefix such as docs/superpowers/qa/<feature>/...
+function normalizeRelPath(raw) {
+  const clean = str(raw).trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!clean) return '';
+  if (fs.existsSync(path.join(qaDir, clean))) return clean;
+
+  const abs = path.resolve(clean);
+  const relFromQaDir = path.relative(qaDir, abs).replace(/\\/g, '/');
+  if (relFromQaDir && !relFromQaDir.startsWith('..') && fs.existsSync(path.join(qaDir, relFromQaDir))) {
+    return relFromQaDir;
+  }
+
+  const marker = clean.match(/(?:^|\/)((?:videos|shots|logs|figma)\/.+)$/);
+  if (marker && fs.existsSync(path.join(qaDir, marker[1]))) {
+    return marker[1];
+  }
+  return marker ? marker[1] : clean;
+}
+
+function checkMediaFile(relPath, missingFiles, id, field) {
+  if (!relPath) return false;
+  if (!fs.existsSync(path.join(qaDir, relPath))) {
+    missingFiles.push({ id, field, path: relPath });
+    return true;
+  }
+  return false;
+}
+
+// Figma frame image(s) for node id string or array: figma/<id with ':' replaced by '-'>.png, only if present.
+function figmaImagePaths(figma) {
+  const list = Array.isArray(figma)
+    ? figma
+    : (typeof figma === 'string' && figma.includes(',') ? figma.split(',') : [figma]);
+  const resolved = [];
+  for (const entry of list) {
+    const rawId = str(entry).trim();
+    if (!rawId) continue;
+    const name = rawId.replace(/:/g, '-');
+    if (!/^[A-Za-z0-9._-]+$/.test(name) || name.startsWith('.')) continue;
+    const rel = 'figma/' + name + '.png';
+    if (fs.existsSync(path.join(qaDir, rel)) && !resolved.some((x) => x.path === rel)) {
+      resolved.push({ id: rawId, path: rel });
+    }
+  }
+  return resolved;
+}
+
+function formatFigmaField(figma) {
+  return Array.isArray(figma) ? figma.map((v) => str(v).trim()).filter(Boolean).join(', ') : str(figma);
 }
 
 function buildItems(cases, rows) {
@@ -92,6 +136,7 @@ function buildItems(cases, rows) {
     byId.get(r.id).rows.push(r);
   }
   const items = [];
+  const missingFiles = [];
   for (const it of byId.values()) {
     const sorted = it.rows.slice().sort((a, b) => a.round - b.round || a.line - b.line);
     const devices = {};
@@ -105,10 +150,18 @@ function buildItems(cases, rows) {
     const deviceList = {};
     for (const d of Object.keys(devices)) {
       const r = devices[d];
+      const video = normalizeRelPath(r.video);
+      const screenshot = normalizeRelPath(r.screenshot);
+      const log = normalizeRelPath(r.log);
+      checkMediaFile(video, missingFiles, it.id, d + '.video');
+      checkMediaFile(screenshot, missingFiles, it.id, d + '.screenshot');
+      checkMediaFile(log, missingFiles, it.id, d + '.log');
+      const resolvedFigma = figmaImagePaths(r.figma);
       deviceList[d] = {
-        status: r.status, round: r.round, video: str(r.video), screenshot: str(r.screenshot),
-        figma: str(r.figma), evidence: str(r.evidence), log: str(r.log),
-        figmaImage: figmaImagePath(r.figma),
+        status: r.status, round: r.round, video, screenshot,
+        figma: formatFigmaField(r.figma), evidence: str(r.evidence), log,
+        figmaImage: resolvedFigma.length ? resolvedFigma[0].path : '',
+        figmaImages: resolvedFigma,
       };
     }
     const statuses = Object.values(deviceList).map((d) => d.status);
@@ -143,11 +196,11 @@ function buildItems(cases, rows) {
       debugged: debugRows.length > 0, debug,
       history: sorted.map((r) => ({
         round: r.round, device: r.device, status: r.status, evidence: str(r.evidence),
-        fixCommit: str(r.fix_commit), figma: str(r.figma),
+        fixCommit: str(r.fix_commit), figma: formatFigmaField(r.figma),
       })),
     });
   }
-  return items;
+  return { items, missingFiles };
 }
 
 function main() {
@@ -157,12 +210,16 @@ function main() {
   }
   const cases = parseCases(readIfExists(path.join(qaDir, 'test-cases.md')));
   const rows = parseResults(readIfExists(path.join(qaDir, 'qa-results.jsonl')));
-  const items = buildItems(cases, rows);
+  const { items, missingFiles } = buildItems(cases, rows);
+  for (const m of missingFiles) {
+    console.error('qa-report: warning: missing media for ' + m.id + ' (' + m.field + '): ' + m.path);
+  }
   const totals = {};
   for (const s of STATUSES) totals[s] = items.filter((i) => i.status === s).length;
   const data = {
     items,
     totals,
+    missingFiles,
     rounds: rows.reduce((max, r) => Math.max(max, r.round), 0),
     debugged: items.filter((i) => i.debugged).length,
   };

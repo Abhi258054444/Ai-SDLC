@@ -4,7 +4,7 @@ The controller, not a helper, signs off each screen.
 Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
 
 ## Capture
-- **FC-01** Export each Figma frame the task touches (figma-bridge `save_screenshots`, or the board PNG) as `<screen>-figma.png`.
+- **FC-01** Export the full-board Figma overview PNG as `board-overview.png` and export each Figma frame the task touches (figma-bridge `save_screenshots`, or the board PNG) as `<screen>-figma.png`. Before writing layout XML, extract a Figma token & geometry table (ratios/sizes, radii, strokes/dashes, hex + opacity, child alignment, exported illustrations).
 - **FC-02** Screenshot the same screen on the **phone** and the **tablet** emulator (`.ai-sdlc/rules/test-environment.md`) as `<screen>-app-phone.png` / `<screen>-app-tablet.png`.
 - **FC-03** Capture every **state** Figma shows: empty, filled, selected, keyboard open (verifying both scroll clearance above floating CTAs and focused input cursor/hint contrast), loading, error, plus a touch/pressed ripple clipping spot check and (for bottom sheets) both 3-button and gesture navigation bar checks. One image set per state.
 - **FC-04** Use real test content that matches Figma's sample (same text length, same image ratio) where possible.
@@ -12,17 +12,17 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 
 ## Compare
 - **FC-06** Compare the images at **equal width**, side by side.
-- **FC-07** Measure vertical positions as fractions of the height below the status bar (Figma frame height minus its status bar; emulator height minus its status bar).
+- **FC-07** Measure vertical positions as fractions of the height below the status bar (Figma frame height minus its status bar; emulator height minus its status bar) **and** compare container aspect ratios (`width:height`) and child dp bounds numerically against the extracted Figma node geometry (not rough eyeball).
 - **FC-08** Check the relative **scale** of text and controls: font sizes, icon sizes and control heights look the same size relative to screen width.
 - **FC-09** Check how rows **wrap** and their order (chip rows, button rows): the same items on the same lines as Figma (e.g. 2 / 2 / 3).
 - **FC-10** Check full-width rows reach the same left and right margins as Figma.
 - **FC-11** Check empty space: no extra **gap** or missing gap between sections, and above fixed bottom buttons.
-- **FC-12** Check colours (including off-white secondary label hex shades vs `#FFFFFF`), corner radii (never double-rounded dialog/sheet layers), strokes/gradient borders, selected/unselected styles, muted separators/empty dashed placeholders, close icon crispness, wrapper containers around icons/controls (never export only the inner glyph and drop its parent border/fill/radius, and never wash out multi-alpha icons), inner thumbnail-to-card fill ratio and padding inside grid/list cards, and independent child-group gravity inside composite CTAs/rows/overlays (e.g. centred label + end-aligned badge).
+- **FC-12** Check colours (including off-white secondary label hex shades vs `#FFFFFF`, and translucent/`BlurView` overlays **composited over real busy/bright underlying tiles** so bright content does not wash out dark sheets), corner radii (never double-rounded dialog/sheet layers), strokes/gradient borders, selected/unselected styles, muted separators/empty dashed placeholders, close icon crispness, bespoke empty-state/spot illustrations exported directly from Figma, wrapper containers around icons/controls (never export only the inner glyph and drop its parent border/fill/radius, and never wash out multi-alpha icons), inner thumbnail-to-card fill ratio and padding inside grid/list cards, and independent child-group gravity inside composite CTAs/rows/overlays (e.g. centred label + end-aligned badge).
 - **FC-13** Check every text string against Figma copy, word for word.
 - **FC-14** On the tablet, check the layout is the project's tablet version (centred column or `sw600dp` layout), not a stretched phone layout.
 
 ## Record
-- **FC-15** Table per screen and state: `Element | Figma | Phone | Tablet | Match (✅/❌) | Note`.
-- **FC-16** A row is ✅ only after the controller has **opened** the Figma image and the app image itself. A helper's ✅ is a claim, not evidence.
+- **FC-15** Per-element table per screen and state (one row per key container/card/CTA/sheet/illustration, never one coarse screen summary): `Element | Figma | Phone | Tablet | Match (✅/❌) | Note`.
+- **FC-16** A row is ✅ only after the controller (and later QA) has **opened** the Figma image and the app image side-by-side (`[Real UI | Figma]`). A helper's ✅ is a claim, not evidence.
 - **FC-17** Accepted differences (not ❌): OS status bar clock/battery/icons, OS-owned screens such as the system photo picker, live values versus Figma sample values (e.g. coin cost). Navigation bar color mismatches, dark/invisible nav buttons on dark sheets, and excess inset space above the navigation bar are ❌ defects, not accepted differences. Name each accepted item in the Note column.
 - **FC-18** Any ❌ goes back to the implementer as a fix round; the task is not complete while one remains.

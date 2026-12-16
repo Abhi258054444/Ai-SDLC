@@ -3,21 +3,21 @@
 Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
 
 ## Run
-- **QA-01** Run every approved TC, every standing check QA-13…QA-18 and every `AR-nn` in `.ai-sdlc/qa-cases.md` before reporting; never stop at the first failure.
+- **QA-01** Run every approved TC (including warm-session saved-results hub transitions and post-clear/reset states when applicable), every standing check QA-13…QA-18 and every `AR-nn` in `.ai-sdlc/qa-cases.md` before reporting; never stop at the first failure.
 - **QA-02** TCs in id order on the first device or viewport `test-environment.md` names, then the TCs marked for the others on each of them; one device at a time (test-environment TE-05).
 - **QA-03** A TC whose `Depends on` failed is `blocked`, not `fail`; app won't install or crashes at launch → every TC `blocked`, the round ends.
 - **QA-04** QA checks what the app sends, shows and stores; it never judges live AI/remote output quality. `parked-by-design` TCs are listed with who tests them.
 - **QA-05** Approved TCs are frozen; QA may add exploratory `TC-Xnn`, marked "added".
 
 ## Evidence
-- **QA-06** Per TC per device: one video, one screenshot of the expected state, the matching log lines; paths `videos/<id>-<device>-r<N>.mp4`, `shots/<id>-<device>-r<N>.png`, `logs/<id>-<device>-r<N>.log` under `docs/superpowers/qa/<feature>/`.
-- **QA-07** Recording: use the command in `test-environment.md`/`profile.md`; one recording ≤ 180 s. A project may override the command in `test-environment.md`. No command known → the TC is `not-run` and QA writes `QA: blocked — no recording command`.
+- **QA-06** Per TC per device: one video, one screenshot of the expected state, the matching log lines; paths `videos/<id>-<device>-r<N>.mp4`, `shots/<id>-<device>-r<N>.png`, `logs/<id>-<device>-r<N>.log` under `docs/superpowers/qa/<feature>/` (record paths in `qa-results.jsonl` relative to `docs/superpowers/qa/<feature>/`, never with a leading `docs/superpowers/...` prefix).
+- **QA-07** Recording: use the command in `test-environment.md`/`profile.md`; one recording ≤ 180 s, with bounded per-step timeouts so stuck UI flows recover cleanly rather than hanging. A project may override the command in `test-environment.md`. No command known → the TC is `not-run` and QA writes `QA: blocked — no recording command`.
 - **QA-08** Logs: use the project's logger and log command from `profile.md`/`test-environment.md`; clear the log before the TC, dump it after, and save only the matching lines.
-- **QA-09** Verdict from screenshot + log only; videos are for the human and never read by an agent. A verdict without evidence is `fail` ("no evidence").
+- **QA-09** Verdict from `[screenshot vs Figma PNG]` side-by-side + `log` only; videos are for the human and never read by an agent. No evidence means `fail` ("no evidence"). **"Pass with minor note" is forbidden**: any unapproved Figma mismatch, leaked copy from another feature, or missing state is `fail`.
 - **QA-10** Save the device steps run for each TC as `flows/<id>.sh` so the next round and debug mode replay them exactly.
 
 ## Record
-- **QA-11** Append one JSON line per id, device and round to `qa-results.jsonl` (one JSON object per line) with fields `id, title, device, round, status, priority, video, screenshot, figma, evidence, log, fix_commit, debug`; `status` is one of `pass | fail | blocked | not-run | parked`.
+- **QA-11** Append one JSON line per id, device and round to `qa-results.jsonl` (one JSON object per line) with fields `id, title, device, round, status, priority, video, screenshot, figma, evidence, log, fix_commit, debug`; `video`/`screenshot`/`log` MUST be relative to `docs/superpowers/qa/<feature>/`, `figma` lists the cited node id(s), and `status` is one of `pass | fail | blocked | not-run | parked`.
 - **QA-12** Return to the main agent only: counts per status and the failed/blocked/not-run ids.
 
 ## Standing checks
@@ -26,4 +26,4 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 - **QA-15** Bottom sheets and dialogs: one rounded shape (never double-rounded), the platform's bottom system bar colour matches the sheet with its controls visible, no extra gap above the bottom system bar, CTA reachable with the keyboard open.
 - **QA-16** Touch/press feedback is clipped to the item's shape.
 - **QA-17** Text inputs: cursor and hint are visible against the field background.
-- **QA-18** Composite CTAs and grid/list cards: label, icon and badge alignment and thumbnail-to-card ratio match Figma (FC-12).
+- **QA-18** Composite CTAs, grid/list cards, empty illustrations, and overlays: verify `[Real UI | Figma]` side-by-side for label, icon, badge alignment, thumbnail-to-card ratio, and composited blur/tint parity (FC-12).

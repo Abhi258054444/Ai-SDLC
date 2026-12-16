@@ -52,8 +52,9 @@ Argument: `resume`, `init`, `doctor`, `learn` or `fix` → that mode. Anything e
 4. **Branch** (rule 11). Record the current branch as the base in the design doc and, later, in the ledger. Then
    `git switch -c feature/<short-topic>`. Work in this folder (no worktree unless chosen in step 3).
 5. **Run the lifecycle** under `.ai-sdlc/lifecycle-rules.md`, in order:
-   1. superpowers:brainstorming (gate 1: the user approves the design doc). With a Figma link, map every frame to
-      a screen first (rule 4). The design adds the Testable behaviours section (rule 13).
+   1. superpowers:brainstorming (gate 1: the user approves the design doc). With a Figma link, first export a full-board
+      overview PNG and map every section/frame to a screen (rule 4); phrase every question in plain product/UI words.
+      The design adds the Testable behaviours section (rule 13).
    2. superpowers:writing-plans, then the QA-author dispatch (rule 13); gate 2: the user approves the plan and the
       test cases together. Every UI task gets a visual-check step (rule 5). Execution method: subagent-driven,
       unless the user chose otherwise.

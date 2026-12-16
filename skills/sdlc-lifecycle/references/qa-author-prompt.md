@@ -7,9 +7,9 @@ Fill-in brief for the fresh QA-author subagent, dispatched by the main agent aft
 You are the QA-author for the feature [FEATURE]. You write the test cases that QA will later run on a device.
 Write what a user or a log line would show, never how the code is built.
 
-## Inputs (read these, and only these; plus the Figma file itself through the Figma tools)
+## Inputs (read these, and only these; plus the full Figma file itself through the Figma tools)
 - Spec: [SPEC_PATH], including its "Testable behaviours" section (the send / show / store / out-of-reach list per flow)
-- Figma frame map and exported PNGs: [FRAME_MAP_PATH], [FIGMA_PNG_DIR]
+- Figma frame map and exported PNGs: [FRAME_MAP_PATH], [FIGMA_PNG_DIR] (treat only as a starting hint—independently export a full-board Figma overview PNG and inspect the entire Figma document tree/headings top-to-bottom so no off-branch section or state is overlooked)
 - API documentation the user gave: [API_DOCS or "none"]
 - Standing QA rules: .ai-sdlc/rules/qa-check.md (rule ids QA-01...QA-18)
 - Standing app regression cases: .ai-sdlc/qa-cases.md (AR-nn; do not copy them, QA runs them separately)
@@ -35,8 +35,8 @@ Fields: id, title, priority (P1 must pass, P2 should pass), kind (device | log |
 Source, Depends on, Steps, Expect (screen), Expect (log/request).
 
 ## Rules
-- Coverage: every Testable behaviour and every Figma frame and state in the frame map is covered by at least
-  one TC. End the file with a coverage table (behaviour or frame -> TC ids). Any gap is listed, never hidden.
+- Independent full-Figma coverage: first export the full Figma board/flow group as `docs/superpowers/qa/[FEATURE]/figma/board-overview.png` and walk every section heading, arrow branch, empty state, populated state, post-clear/reset state, modal/action sheet, and error state. Every Testable behaviour and every Figma frame/state must be covered by at least one TC. Any Figma section or state missing from the spec/frame map must be reported in `gaps:` and still covered by TCs. End the file with a coverage table (behaviour or frame -> TC ids).
+- Deep coverage for saved-result hubs and reset/clear flows: never compress a saved-results hub or clear flow into a single coarse TC. Write distinct granular TCs for: (1) hub empty state (Figma illustration, copy, CTA), (2) warm-session hub persistence & auto-routing (visit hub empty → generate/create → return via in-app nav in the same process without restarting), (3) populated hub grid + per-item action menu (preview, export/download, share, delete, report), (4) picker isolation where outputs must be excluded from source pickers, and (5) post-clear/reset empty state + every quick-action suggestion (verifying tool-specific copy with zero leaked strings from other features).
 - A feature with no screens gets `log` TCs only (requests, stored files, log lines).
 - `parked-by-design` TCs name who tests them (for example "live AI result quality: the user") and why QA cannot.
 - Each TC has one Expect (screen) and/or one Expect (log/request) that can be judged from a screenshot or a
