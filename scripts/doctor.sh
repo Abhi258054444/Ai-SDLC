@@ -323,11 +323,12 @@ check_opencode() {
 }
 
 check_codex() {
-  local cli out res cfg="$HOME/.codex/config.toml"
+  local cli out mcp_out res cfg="$HOME/.codex/config.toml"
   cli=$(find_cli "${AI_SDLC_CODEX_CLI:-}" codex)
   if [ -z "$cli" ]; then
     report INFO superpowers_single_pinned "codex: Codex CLI not found, skipped"
     report INFO ai_sdlc_installed "codex: Codex CLI not found, skipped"
+    report INFO figma_bridge_mcp "codex: Codex CLI not found, skipped"
     return
   fi
   if ! out=$(cd "$PROJECT" && "$cli" plugin list --marketplace ai-sdlc --json 2>/dev/null); then
@@ -367,6 +368,18 @@ check_codex() {
   ' "$SP_VERSION" "${PLUGIN_VERSION#v}" <<<"$out")
   emit superpowers_single_pinned codex "$(sed -n 's/^SP|//p' <<<"$res")"
   emit ai_sdlc_installed codex "$(sed -n 's/^AI|//p' <<<"$res")"
+  if ! mcp_out=$(cd "$PROJECT" && "$cli" mcp list --json 2>/dev/null); then
+    report FAIL figma_bridge_mcp "codex: '$cli mcp list --json' failed"
+  else
+    res=$(node -e '
+      let list; try { list = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) { list = null; }
+      if (!Array.isArray(list)) { console.log("ERR|mcp list output is not a JSON array"); process.exit(0); }
+      const fb = list.find(s => s && s.name === "figma-bridge" && s.enabled !== false);
+      if (fb) console.log("PASS|figma-bridge enabled");
+      else console.log("FAIL|figma-bridge MCP not enabled (run scripts/install.sh codex)");
+    ' <<<"$mcp_out")
+    emit figma_bridge_mcp codex "$res"
+  fi
   if [ -f "$cfg" ] && grep -qE '^[[:space:]]*multi_agent[[:space:]]*=[[:space:]]*true' "$cfg"; then
     report INFO codex_multi_agent "multi_agent = true in $cfg"
   else

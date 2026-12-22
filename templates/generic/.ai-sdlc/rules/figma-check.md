@@ -4,7 +4,7 @@ The controller, not a helper, signs off each screen.
 Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --update` refreshes this copy.
 
 ## Capture
-- **FC-01** Export the full-board Figma overview PNG as `board-overview.png` and export each Figma frame the task touches (a Figma screenshot tool, or the board PNG) as `<screen>-figma.png`. Before writing layout code, extract a Figma token & geometry table (ratios/sizes, radii, strokes/dashes, hex + opacity, child alignment, exported illustrations).
+- **FC-01** Export the full-board Figma overview PNG as `board-overview.png` and export each Figma frame the task touches (figma-bridge `save_screenshots`, or the board PNG) as `<screen>-figma.png`. Before writing layout code, extract a Figma token & geometry table (ratios/sizes, radii, strokes/dashes, hex + opacity, child alignment, exported illustrations).
 - **FC-02** Screenshot the same screen on **each device or viewport** `.ai-sdlc/rules/test-environment.md` names (TE-05, e.g. phone and tablet, or mobile and desktop width) as `<screen>-app-<device>.png`.
 - **FC-03** Capture every **state** Figma shows: empty, filled, selected, keyboard open (verifying both scroll clearance above floating CTAs and focused input cursor/hint contrast), loading, error, plus a pressed/ripple shape-clipping check and bottom-sheet system navigation bar check. One image set per state.
 - **FC-04** Use real test content that matches Figma's sample (same text length, same image ratio) where possible.

@@ -18,7 +18,7 @@
       "title": "Design doc (Gate 1)",
       "dependsOn": ["clean-and-branch"],
       "requireFiles": [".ai-sdlc/specs/{feature}-design.md"],
-      "instructions": "Run superpowers:brainstorming under rules 1 and 4 and save the design doc to .ai-sdlc/specs/{feature}-design.md. Export full-board Figma overview if a link is provided, add a Testable behaviours section (rule 13), and get user approval before proceeding."
+      "instructions": "Run superpowers:brainstorming under rules 1 and 4 and save the design doc to .ai-sdlc/specs/{feature}-design.md. If a Figma link is provided, use the figma-bridge MCP (never another Figma connector) to export the full-board Figma overview, add a Testable behaviours section (rule 13), and get user approval before proceeding."
     },
     {
       "id": "plan-and-tests",

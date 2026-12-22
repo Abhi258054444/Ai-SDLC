@@ -16,7 +16,8 @@
 #                (global config); obra/superpowers at another ref and ai-sdlc at another version are removed first
 #   antigravity  clone superpowers v7.0.2 and ai-sdlc v<version> into ~/.ai-sdlc/vendor/, replace a marketplace
 #                superpowers with the clone, install the ai-sdlc clone (another ai-sdlc version is replaced)
-#   codex        plugin marketplace add Abhi258054444/Ai-SDLC; plugin add ai-sdlc@ai-sdlc and superpowers@ai-sdlc
+#   codex        plugin marketplace add Abhi258054444/Ai-SDLC; plugin add ai-sdlc@ai-sdlc and superpowers@ai-sdlc;
+#                mcp add figma-bridge -- npx -y @gethopp/figma-mcp-bridge
 # Removed automatically: only the entries named above. Any other superpowers (forks, other marketplaces, a local
 # copy at another version, disabled duplicates) is reported as "FAIL <tool>: <entry> is installed; remove it
 # yourself and rerun" and that tool is left unchanged; in Claude Code and Codex another enabled superpowers is a "note:".
@@ -316,7 +317,7 @@ install_antigravity() {
 
 # ---- Codex ----
 install_codex() {
-  local cli="" mkt="" list="" state
+  local cli="" mkt="" list="" mcp_list="" state
   echo "== Codex"
   if [ "$DRY_RUN" = 0 ]; then
     cli=$(find_cli "${AI_SDLC_CODEX_CLI:-}" codex)
@@ -325,13 +326,17 @@ install_codex() {
       || { echo "FAIL codex: plugin marketplace list failed"; FAILED=1; return 1; }
     list=$(cd "$HOME" && "$cli" plugin list --marketplace ai-sdlc --json 2>/dev/null) \
       || { echo "FAIL codex: plugin list failed"; FAILED=1; return 1; }
+    mcp_list=$(cd "$HOME" && "$cli" mcp list --json 2>/dev/null) \
+      || { echo "FAIL codex: mcp list failed"; FAILED=1; return 1; }
     need_node codex || return 1
     state=$(node -e '
       const parseObj = (s, key) => { try { const j = JSON.parse(s); return j && Array.isArray(j[key]) ? j[key] : null; } catch (e) { return null; } };
-      const mkt = parseObj(process.argv[1], "marketplaces"), list = parseObj(process.argv[2], "installed");
-      const v = process.argv[3], av = process.argv[4].replace(/^v/, "");
-      if (!mkt || !list) { console.log("ERR"); process.exit(0); }
+      const parseArr = s => { try { const j = JSON.parse(s); return Array.isArray(j) ? j : null; } catch (e) { return null; } };
+      const mkt = parseObj(process.argv[1], "marketplaces"), list = parseObj(process.argv[2], "installed"), mcp = parseArr(process.argv[3]);
+      const v = process.argv[4], av = process.argv[5].replace(/^v/, "");
+      if (!mkt || !list || !mcp) { console.log("ERR"); process.exit(0); }
       console.log("MKT " + (mkt.some(m => m.name === "ai-sdlc") ? "yes" : "no"));
+      console.log("FIGMA_BRIDGE " + (mcp.some(s => s && s.name === "figma-bridge" && s.enabled !== false) ? "yes" : "no"));
       const id = p => p.pluginId || p.id || p.name || "";
       const on = p => p.installed !== false && p.enabled === true;
       for (const [want, exp] of [["ai-sdlc@ai-sdlc", av], ["superpowers@ai-sdlc", v]]) {
@@ -344,10 +349,10 @@ install_codex() {
         if (name === "superpowers" && id(p) !== "superpowers@ai-sdlc" && on(p))
           console.log("NOTE " + id(p) + " " + (p.version || "unknown") + " is enabled; remove it with codex plugin remove " + id(p));
       }
-    ' "$mkt" "$list" "$SP_VERSION" "$AI_VERSION")
-    [ "$state" != ERR ] || { echo "FAIL codex: plugin lists are not expected JSON objects"; FAILED=1; return 1; }
+    ' "$mkt" "$list" "$mcp_list" "$SP_VERSION" "$AI_VERSION")
+    [ "$state" != ERR ] || { echo "FAIL codex: plugin or MCP lists are not expected JSON"; FAILED=1; return 1; }
   else
-    state=$'MKT no\nai-sdlc@ai-sdlc absent\nsuperpowers@ai-sdlc absent'
+    state=$'MKT no\nFIGMA_BRIDGE no\nai-sdlc@ai-sdlc absent\nsuperpowers@ai-sdlc absent'
   fi
   if grep -qx 'MKT yes' <<<"$state"; then skip "codex marketplace add"; else
     step "codex marketplace add" "add the ai-sdlc marketplace (GitHub $AI_REPO) to your Codex config" \
@@ -364,6 +369,10 @@ install_codex() {
       *) step "codex install $p" "install $p from the ai-sdlc marketplace" codex "$cli" plugin add "$p" || return 1 ;;
     esac
   done
+  if grep -qx 'FIGMA_BRIDGE yes' <<<"$state"; then skip "codex mcp add figma-bridge"; else
+    step "codex mcp add figma-bridge" "add the figma-bridge MCP server to your Codex config" \
+      codex "$cli" mcp add figma-bridge -- npx -y @gethopp/figma-mcp-bridge || return 1
+  fi
   if grep -q '^NOTE ' <<<"$state"; then sed -n 's/^NOTE /note: /p' <<<"$state"; FAILED=1; fi
   return 0
 }

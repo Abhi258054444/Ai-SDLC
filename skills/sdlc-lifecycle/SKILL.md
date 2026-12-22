@@ -53,7 +53,12 @@ For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` 
 
 ## start
 
-3. **Clean project check** (rule 12). Run `git status --porcelain --untracked-files=no`. If it prints anything, show
+3. **Start the tracked run & open the dashboard.** Run `ai-sdlc start full-feature --name <short-topic> --feature <short-topic>`
+   (or `node <plugin>/scripts/workflow.mjs start full-feature --name <short-topic> --feature <short-topic>` if `ai-sdlc`
+   is not on `PATH`). This creates `.ai-sdlc/runs/<short-topic>/events.jsonl` and automatically launches and opens the
+   live dashboard unless `--no-dashboard` is passed. Then drive the run strictly via `ai-sdlc next --run <short-topic>`
+   and `ai-sdlc done <step-id> --run <short-topic> --summary "..."`.
+4. **Clean project check** (rule 12). Run `git status --porcelain --untracked-files=no`. If it prints anything, show
    the list (and, for information only, the untracked files) and ask the user to choose; never stash, discard or
    mix silently:
    - **Build on top**: keep the changes and branch from them. Record their paths in the ledger as pre-existing;
@@ -61,12 +66,14 @@ For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` 
      to leave the pre-existing paths out, and the final report lists them separately.
    - **Commit them first**: the user commits; then continue.
    - **Separate worktree**: create one with superpowers:using-git-worktrees and work there.
-4. **Branch** (rule 11). Record the current branch as the base in the design doc and, later, in the ledger. Then
-   `git switch -c feature/<short-topic>`. Work in this folder (no worktree unless chosen in step 3).
-5. **Run the lifecycle** under `.ai-sdlc/lifecycle-rules.md`, in order:
-   1. superpowers:brainstorming (gate 1: the user approves the design doc). With a Figma link, first export a full-board
-      overview PNG and map every section/frame to a screen (rule 4); phrase every question in plain product/UI words.
-      The design adds the Testable behaviours section (rule 13).
+5. **Branch** (rule 11). Record the current branch as the base in the design doc and, later, in the ledger. Then
+   `git switch -c feature/<short-topic>`. Work in this folder (no worktree unless chosen in step 4).
+6. **Run the lifecycle** under `.ai-sdlc/lifecycle-rules.md`, in order:
+   1. superpowers:brainstorming (gate 1: the user approves the design doc). With a Figma link, use the **`figma-bridge` MCP**
+      (`get_design_context`, `save_screenshots`, `get_selection`, etc.) to export a full-board overview PNG and map every
+      section/frame to a screen (rule 4). Never suggest or fall back to a different Figma connector; if `figma-bridge` tools
+      are missing, tell the user to run `scripts/install.sh` for this tool and restart it. Phrase every question in plain
+      product/UI words. The design adds the Testable behaviours section (rule 13).
    2. superpowers:writing-plans, then the QA-author dispatch (rule 13); gate 2: the user approves the plan and the
       test cases together. Every UI task gets a visual-check step (rule 5). Execution method: subagent-driven,
       unless the user chose otherwise.
