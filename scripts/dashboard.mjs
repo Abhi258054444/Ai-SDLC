@@ -20,7 +20,7 @@ function resolveModulesRoot() {
     if (fs.existsSync(cliLink)) {
       candidates.push(path.resolve(path.dirname(fs.realpathSync(cliLink)), '..'));
     }
-  } catch {}
+  } catch { }
   for (const dir of candidates) {
     if (dir && fs.existsSync(path.join(dir, 'node_modules', 'node-pty'))) {
       return dir;
@@ -1095,6 +1095,28 @@ function renderDashboardHtml() {
   .term-pane { position: absolute; inset: 6px 10px; display: none; }
   .term-pane.active { display: block; }
   .term-empty { height: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); font-size: 12.5px; }
+
+  /* Visual Guide Page */
+  .guide-hero { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; margin-bottom: 18px; }
+  .guide-hero h2 { margin: 0 0 6px; font-size: 20px; letter-spacing: -0.02em; }
+  .guide-hero p { margin: 0; color: var(--text-2); font-size: 13px; }
+  .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .guide-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .guide-card h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .guide-card p { margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); }
+  .guide-cmd { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-family: var(--mono); font-size: 11.5px; }
+  .guide-cmd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wf-pills { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+  .wf-pill { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .wf-pill.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .guide-step-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .guide-step { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px; }
+  .guide-step.gate { border-color: rgba(245, 158, 11, 0.45); background: var(--warn-soft); }
+  .guide-step.compact { border-color: rgba(167, 139, 250, 0.4); }
+  .guide-step-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+  .guide-step-num { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .guide-step-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .guide-step-desc { font-size: 12px; color: var(--text-2); }
 </style>
 </head>
 <body>
@@ -1108,6 +1130,7 @@ function renderDashboardHtml() {
   <div class="header-right">
     <span id="alertPill" class="alert-pill">Decision Needed</span>
     <span class="live-ind"><span class="pulse"></span>Live</span>
+    <button class="icon-btn" id="guideBtn" type="button" onclick="toggleGuide()">Guide</button>
     <button class="icon-btn" id="notifyBtn" type="button" onclick="enableNotifications()">Alerts</button>
     <button class="icon-btn" id="termToggleBtn" type="button" onclick="toggleTerminalDock()">Terminal</button>
     <button class="icon-btn" id="themeBtn" type="button" onclick="toggleTheme()">Light</button>
@@ -1154,6 +1177,88 @@ function renderDashboardHtml() {
   let loadedArtifactKey = null;
   let lastRenderSig = '';
   let lastWaitingKey = '';
+  let showGuide = false;
+  let guideWorkflow = 'full-feature';
+
+  const GUIDE_WORKFLOWS = {
+    'full-feature': [
+      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read rules, profile, and qa-cases.' },
+      { id: 'clean-and-branch', title: '2. Worktree & Branch', kind: 'step', desc: 'Creates .ai-sdlc/worktrees/<run> on feature/<topic> from baseBranch.' },
+      { id: 'design', title: '3. Design Doc', kind: 'gate', desc: 'Gate 1: Figma full-board audit + .ai-sdlc/specs/<feature>-design.md.' },
+      { id: 'plan-and-tests', title: '4. Plan + QA Cases', kind: 'gate', desc: 'Gate 2: .ai-sdlc/plans/<feature>.md + frozen test-cases.md.' },
+      { id: 'compact-after-plan', title: '5. Compact (Plan)', kind: 'compact', desc: 'Saves handoff-after-plan.md before implementation.' },
+      { id: 'implement', title: '6. Build Tasks', kind: 'step', desc: 'Subagent-driven build + visual checks on phone & tablet.' },
+      { id: 'compact-after-implement', title: '7. Compact (Build)', kind: 'compact', desc: 'Saves handoff-after-implement.md before final review.' },
+      { id: 'final-review', title: '8. Final Review', kind: 'step', desc: 'Whole-branch CP-nn PASS|FAIL|N/A code review.' },
+      { id: 'compact-after-review', title: '9. Compact (Review)', kind: 'compact', desc: 'Saves handoff-after-review.md before QA loop.' },
+      { id: 'qa-loop', title: '10. Emulator QA Loop', kind: 'gate', desc: 'Up to 10 rounds; Smart Pause alerts dashboard on blockers; debug mode at 2 reopens.' },
+      { id: 'final-verify', title: '11. Final Verify', kind: 'step', desc: 'Clean git diff check + unit tests, build, and lint.' },
+      { id: 'qa-report', title: '12. HTML QA Report', kind: 'step', desc: 'Builds .ai-sdlc/qa/<feature>/qa-report.html with media.' },
+      { id: 'finish', title: '13. Clean Finish', kind: 'step', desc: 'Creates backup branch, soft-resets, unstages .ai-sdlc/ (no push).' }
+    ],
+    'quick-fix': [
+      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read rules + test environment.' },
+      { id: 'diagnose', title: '2. Diagnose', kind: 'step', desc: 'Reproduce bug and confirm root cause before editing.' },
+      { id: 'fix', title: '3. Minimal Fix', kind: 'step', desc: 'Apply clean fix following code-practices.md.' },
+      { id: 'review', title: '4. Scoped Review', kind: 'step', desc: 'CP-nn review (max 3 rounds).' },
+      { id: 'verify', title: '5. Verify', kind: 'step', desc: 'Run tests, build, lint, and check git diff.' },
+      { id: 'finish', title: '6. Hand Off', kind: 'step', desc: 'Summarize root cause, changed files, and test output.' }
+    ],
+    'qa-only': [
+      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read QA rules + qa-cases.md.' },
+      { id: 'preflight', title: '2. Preflight', kind: 'step', desc: 'Build, install debug app, check emulator & test account.' },
+      { id: 'qa-run', title: '3. Run QA Cases', kind: 'step', desc: 'Execute TCs, QA-nn, and AR-nn into qa-results.jsonl.' },
+      { id: 'qa-report', title: '4. HTML Report', kind: 'step', desc: 'Generate .ai-sdlc/qa/<feature>/qa-report.html.' }
+    ]
+  };
+
+  function toggleGuide() {
+    showGuide = !showGuide;
+    document.getElementById('guideBtn').classList.toggle('primary', showGuide);
+    lastRenderSig = '';
+    render();
+  }
+
+  function setGuideWf(wf) {
+    guideWorkflow = wf;
+    lastRenderSig = '';
+    render();
+  }
+
+  function renderGuideHtml() {
+    const steps = GUIDE_WORKFLOWS[guideWorkflow] || [];
+    const cards = [
+      { title: '1. Initialize Project', desc: 'Creates .ai-sdlc/, config.json (worktrees enabled), and AGENTS.md.', cmd: 'ai-sdlc setup' },
+      { title: '2. Launch Codex in Terminal', desc: 'Click + Codex below to open an interactive session in your active worktree.', cmd: 'sdlc-lifecycle <feature> Figma: <url>' },
+      { title: '3. Approve Gates Here', desc: 'When an agent pauses at Gate 1, Gate 2, or Smart Pause, approve right at the top banner.', cmd: 'ai-sdlc wait design --run <name> --question "..."' },
+      { title: '4. Resume Anytime', desc: 'Continue across Codex, Claude Code, OpenCode, or Antigravity without losing state.', cmd: 'sdlc-lifecycle resume' }
+    ];
+    return '<div class="inner">' +
+      '<div class="guide-hero"><h2>How to Use Ai-SDLC</h2><p>Every feature runs inside an isolated git worktree under <code>.ai-sdlc/worktrees/&lt;run&gt;/</code>, tracks steps live in <code>events.jsonl</code>, alerts you here for Gate approvals, and includes an embedded interactive terminal below.</p></div>' +
+      '<div class="guide-grid">' + cards.map(c =>
+        '<div class="guide-card"><h3>' + esc(c.title) + '</h3><p>' + esc(c.desc) + '</p>' +
+        '<div class="guide-cmd"><span>' + esc(c.cmd) + '</span><button class="icon-btn" type="button" onclick="copyText(\\'' + esc(c.cmd) + '\\', this)">Copy</button></div></div>'
+      ).join('') + '</div>' +
+      '<div class="wf-pills">' +
+        Object.keys(GUIDE_WORKFLOWS).map(k =>
+          '<button type="button" class="wf-pill ' + (guideWorkflow === k ? 'active' : '') + '" onclick="setGuideWf(\\'' + k + '\\')">' + k + ' (' + GUIDE_WORKFLOWS[k].length + ' steps)</button>'
+        ).join('') +
+      '</div>' +
+      '<div class="guide-step-list">' + steps.map(s =>
+        '<div class="guide-step ' + s.kind + '">' +
+          '<div class="guide-step-top"><span class="guide-step-title">' + esc(s.title) + '</span>' +
+          (s.kind === 'gate' ? '<span class="tag wait">gate / decision</span>' : (s.kind === 'compact' ? '<span class="tag compact">compact</span>' : '<span class="tag">' + esc(s.id) + '</span>')) +
+          '</div>' +
+          '<div class="guide-step-desc">' + esc(s.desc) + '</div>' +
+        '</div>'
+      ).join('') + '</div>' +
+      '<div class="guide-card"><h3>Codex Auto-Approve &amp; Worktree Checklist</h3>' +
+        '<p>1) <code>~/.codex/config.toml</code> has <code>approval_policy = "never"</code> and <code>sandbox_mode = "danger-full-access"</code> (so <code>git</code> &amp; Gradle never block).<br/>' +
+        '2) <code>.ai-sdlc/config.json</code> has <code>"useWorktree": true</code> (isolates each run in <code>.ai-sdlc/worktrees/&lt;run&gt;/</code>).<br/>' +
+        '3) Click <strong>Alerts</strong> in the header to get desktop notifications whenever an agent pauses for your decision.</p>' +
+      '</div>' +
+    '</div>';
+  }
 
   const terms = new Map();
   let activeTermId = null;
@@ -1337,6 +1442,8 @@ function renderDashboardHtml() {
   }
 
   function selectRun(name) {
+    showGuide = false;
+    document.getElementById('guideBtn').classList.remove('primary');
     selectedRun = name;
     selectedArtifact = null;
     loadedArtifactKey = null;
@@ -1345,6 +1452,8 @@ function renderDashboardHtml() {
   }
 
   function selectTab(tab) {
+    showGuide = false;
+    document.getElementById('guideBtn').classList.remove('primary');
     selectedTab = tab;
     loadedArtifactKey = null;
     lastRenderSig = '';
@@ -1375,6 +1484,16 @@ function renderDashboardHtml() {
       lastWaitingKey = '';
     }
 
+    if (showGuide) {
+      renderSidebar();
+      const sig = 'guide:' + guideWorkflow;
+      if (lastRenderSig !== sig) {
+        lastRenderSig = sig;
+        document.getElementById('content').innerHTML = renderGuideHtml();
+      }
+      return;
+    }
+
     if (state.runs.length === 0) {
       renderSidebar();
       const content = document.getElementById('content');
@@ -1382,9 +1501,12 @@ function renderDashboardHtml() {
         lastRenderSig = 'empty';
         content.innerHTML = '<div class="inner"><div class="empty">' +
           '<h2>No runs yet</h2>' +
-          '<p>Start a lifecycle run from the terminal below or via CLI, and its stages, live timing, gates, and artifacts will appear here.</p>' +
-          '<div class="cmd-box"><span>ai-sdlc start full-feature --name my-feature --feature my-feature</span>' +
-          '<button class="icon-btn" type="button" onclick="copyText(\\'ai-sdlc start full-feature --name my-feature --feature my-feature\\', this)">Copy</button></div>' +
+          '<p>Click <strong>+ Codex</strong> in the terminal below or run <code>ai-sdlc start</code>, and your worktree, stages, gates, and artifacts will appear here.</p>' +
+          '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">' +
+            '<div class="cmd-box"><span>ai-sdlc start full-feature --name my-feature --feature my-feature</span>' +
+            '<button class="icon-btn" type="button" onclick="copyText(\\'ai-sdlc start full-feature --name my-feature --feature my-feature\\', this)">Copy</button></div>' +
+            '<button class="icon-btn primary" type="button" onclick="toggleGuide()">Open Visual Guide</button>' +
+          '</div>' +
         '</div></div>';
       }
       return;
@@ -1858,7 +1980,7 @@ function startServer() {
       const id = reqUrl.searchParams.get('id') || '';
       const session = ptySessions.get(id);
       if (session) {
-        try { session.term.kill(); } catch {}
+        try { session.term.kill(); } catch { }
         ptySessions.delete(id);
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
