@@ -271,16 +271,38 @@ function foldState(events) {
         status: 'active',
         round: ev.round,
         rounds: Math.max(prev.rounds, ev.round),
+        waiting: null,
       };
       state.activeStepId = ev.stepId;
-    } else if (ev.type === 'step.rejected') {
+    } else if (ev.type === 'step.waiting') {
       const prev = state.steps[ev.stepId] || { rounds: 1, rejections: 0, history: [] };
       state.steps[ev.stepId] = {
         ...prev,
         status: 'active',
-        rejections: prev.rejections + 1,
-        lastError: ev.reason,
+        waiting: {
+          question: ev.question || 'Decision needed',
+          options: Array.isArray(ev.options) ? ev.options : [],
+          artifact: ev.artifact || null,
+          since: ev.ts || null,
+        },
       };
+    } else if (ev.type === 'step.decision') {
+      const prev = state.steps[ev.stepId] || { rounds: 1, rejections: 0, history: [] };
+      state.steps[ev.stepId] = {
+        ...prev,
+        waiting: null,
+        lastDecision: {
+          decision: ev.decision || '',
+          by: ev.by || 'user',
+          ts: ev.ts || null,
+        },
+      };
+    } else if (ev.type === 'step.rejected') {
+      const s = state.steps[ev.stepId];
+      if (s) {
+        s.rejections += 1;
+        s.lastError = ev.reason || 'Rejected';
+      }
     } else if (ev.type === 'step.completed') {
       const prev = state.steps[ev.stepId] || { rounds: ev.round || 1, rejections: 0, history: [] };
       state.steps[ev.stepId] = {
@@ -289,6 +311,7 @@ function foldState(events) {
         round: ev.round || prev.round || 1,
         summary: ev.summary || '',
         rejections: 0,
+        waiting: null,
         history: [...prev.history, { round: ev.round || 1, status: 'pass', summary: ev.summary || '' }],
       };
       if (state.activeStepId === ev.stepId) state.activeStepId = null;
@@ -299,6 +322,7 @@ function foldState(events) {
         status: 'failed',
         round: ev.round || prev.round || 1,
         summary: ev.summary || '',
+        waiting: null,
         history: [...prev.history, { round: ev.round || 1, status: 'fail', summary: ev.summary || '' }],
       };
       if (state.activeStepId === ev.stepId) state.activeStepId = null;
@@ -394,18 +418,20 @@ async function cmdInit(positionals, flags) {
 
   let worktreePath = null;
   let branch = null;
-  let baseBranch = null;
+  let baseBranch = typeof config.baseBranch === 'string' && config.baseBranch.trim() ? config.baseBranch.trim() : null;
+  if (!baseBranch) {
+    try {
+      baseBranch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+      baseBranch = null;
+    }
+  }
   if (wantWorktree) {
     if (typeof flags.base === 'string' && flags.base.trim()) {
       baseBranch = flags.base.trim();
-    } else if (typeof config.baseBranch === 'string' && config.baseBranch.trim()) {
-      baseBranch = config.baseBranch.trim();
-    } else {
-      try {
-        baseBranch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      } catch {
-        fail('Cannot determine base branch for --worktree. Set baseBranch in .ai-sdlc/config.json or pass --base <branch>.');
-      }
+    }
+    if (!baseBranch) {
+      fail('Cannot determine base branch for --worktree. Set baseBranch in .ai-sdlc/config.json or pass --base <branch>.');
     }
     const prefix = typeof config.branchPrefix === 'string' ? config.branchPrefix : 'feature/';
     branch = typeof flags.branch === 'string' && flags.branch.trim()
@@ -424,6 +450,12 @@ async function cmdInit(positionals, flags) {
       });
     } catch (err) {
       fail(`Failed to create worktree: ${(err.stderr || err.message || '').toString().trim()}`);
+    }
+  } else {
+    try {
+      branch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+      branch = null;
     }
   }
 
@@ -531,6 +563,7 @@ function cmdNext(flags) {
   const requireFiles = (step.requireFiles || []).map((f) => expandTemplate(f, state.vars));
   const verifyCmd = step.verifyCmd ? expandTemplate(step.verifyCmd, state.vars) : null;
   const selfRel = path.relative(projectDir, fileURLToPath(import.meta.url));
+  const stepState = state.steps[step.id];
   printJson({
     kind: step.type === 'compact' ? 'compact' : 'step',
     run: runName,
@@ -543,10 +576,91 @@ function cmdNext(flags) {
     instructions: expandTemplate(step.instructions, state.vars),
     ...(Array.isArray(step.keep) && step.keep.length > 0 ? { keep: step.keep.map((k) => expandTemplate(k, state.vars)) } : {}),
     ...(state.worktreePath ? { worktreePath: state.worktreePath, branch: state.branch, baseBranch: state.baseBranch } : {}),
+    ...(stepState && stepState.waiting ? { waiting: stepState.waiting } : {}),
+    ...(stepState && stepState.lastDecision ? { lastDecision: stepState.lastDecision } : {}),
     requireFiles,
     verifyCmd,
     doneCmd: `node ${selfRel} done ${step.id} --run ${runName} --summary "<one-line summary>"`,
   });
+}
+
+async function cmdWait(positionals, flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const stepId = positionals[0];
+  const runName = flags.run;
+  const question = typeof flags.question === 'string' && flags.question.trim()
+    ? flags.question.trim()
+    : 'Waiting for user decision';
+  const options = typeof flags.options === 'string' && flags.options.trim()
+    ? flags.options.split(',').map((s) => s.trim()).filter(Boolean)
+    : ['Approve', 'Request changes'];
+  const artifact = typeof flags.artifact === 'string' && flags.artifact.trim() ? flags.artifact.trim() : null;
+
+  if (!isSafeName(stepId)) fail('Usage: wait <step-id> --run <run-name> --question "..." [--options "A,B"] [--artifact "..."] [--block]');
+  if (!isSafeName(runName)) fail('Provide --run <run-name>.');
+
+  const events = readEvents(projectDir, runName);
+  const state = foldState(events);
+  const info = state.steps[stepId];
+  if (!info || info.status !== 'active') {
+    fail(`Cannot mark "${stepId}" waiting: it is not the active step.`, { activeStepId: state.activeStepId });
+  }
+  const round = info.round || 1;
+  appendEvent(projectDir, runName, {
+    type: 'step.waiting',
+    stepId,
+    round,
+    question,
+    options,
+    artifact,
+  });
+
+  if (!flags.block) {
+    printJson({ ok: true, run: runName, stepId, round, waiting: true, question, options, artifact });
+    return;
+  }
+
+  // Block until a step.decision event is appended (e.g. from the dashboard or `ai-sdlc decide`).
+  const startLen = events.length + 1;
+  while (true) {
+    await new Promise((r) => setTimeout(r, 500));
+    const latest = readEvents(projectDir, runName);
+    for (let i = startLen; i < latest.length; i += 1) {
+      const ev = latest[i];
+      if (ev.type === 'step.decision' && ev.stepId === stepId) {
+        printJson({ ok: true, run: runName, stepId, decision: ev.decision, by: ev.by || 'dashboard', ts: ev.ts });
+        return;
+      }
+    }
+  }
+}
+
+function cmdDecide(positionals, flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const stepId = positionals[0];
+  const runName = flags.run;
+  const decision = typeof flags.decision === 'string' ? flags.decision.trim() : '';
+  const by = typeof flags.by === 'string' && flags.by.trim() ? flags.by.trim() : 'user';
+
+  if (!isSafeName(stepId)) fail('Usage: decide <step-id> --run <run-name> --decision "..."');
+  if (!isSafeName(runName)) fail('Provide --run <run-name>.');
+  if (!decision) fail('Provide --decision "<choice or reply>".');
+
+  const events = readEvents(projectDir, runName);
+  const state = foldState(events);
+  const info = state.steps[stepId];
+  if (!info || info.status !== 'active') {
+    fail(`Cannot record decision for "${stepId}": it is not the active step.`, { activeStepId: state.activeStepId });
+  }
+  const round = info.round || 1;
+  const ev = appendEvent(projectDir, runName, {
+    type: 'step.decision',
+    stepId,
+    round,
+    decision,
+    by,
+  });
+  printJson({ ok: true, run: runName, stepId, round, decision, by, ts: ev.ts });
 }
 
 function cmdDone(positionals, flags) {
@@ -651,8 +765,13 @@ function cmdStatus(flags) {
         mark = '✓';
         detail = info.summary ? ` — ${info.summary}` : '';
       } else if (info.status === 'active') {
-        mark = '▶';
-        detail = ` (round ${info.round || 1}/${step.maxRounds || 1})`;
+        if (info.waiting) {
+          mark = '⏸';
+          detail = ` (waiting for decision: ${info.waiting.question})`;
+        } else {
+          mark = '▶';
+          detail = ` (round ${info.round || 1}/${step.maxRounds || 1})`;
+        }
       } else if (info.status === 'failed') {
         mark = '✗';
         detail = ` (failed round ${info.round || 1}/${step.maxRounds || 1})`;
@@ -695,6 +814,8 @@ async function main() {
     case 'verify': return cmdVerify(positionals, flags);
     case 'init': return await cmdInit(positionals, flags);
     case 'next': return cmdNext(flags);
+    case 'wait': return await cmdWait(positionals, flags);
+    case 'decide': return cmdDecide(positionals, flags);
     case 'done': return cmdDone(positionals, flags);
     case 'status': return cmdStatus(flags);
     case 'cleanup': return cmdCleanup(flags);

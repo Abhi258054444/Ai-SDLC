@@ -299,7 +299,7 @@ elif [ ! -e "$CONFIG_FILE" ]; then
   def_base=$(git -C "$PROJECT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
   if [ -z "$def_base" ] || [ "$def_base" = "HEAD" ]; then def_base="main"; fi
   def_prefix="feature/"
-  def_wt="false"
+  def_wt="true"
   def_wf="full-feature"
   def_port="4321"
 
@@ -309,9 +309,9 @@ elif [ ! -e "$CONFIG_FILE" ]; then
     read -r ans; [ -n "$ans" ] && def_base="$ans"
     printf "  Branch prefix [%s]: " "$def_prefix"
     read -r ans; [ -n "$ans" ] && def_prefix="$ans"
-    printf "  Use isolated git worktrees by default? [y/N]: "
+    printf "  Use isolated git worktrees by default? [Y/n]: "
     read -r ans
-    case "$ans" in [yY]|[yY][eE][sS]) def_wt="true" ;; *) def_wt="false" ;; esac
+    case "$ans" in [nN]|[nN][oO]) def_wt="false" ;; *) def_wt="true" ;; esac
     printf "  Default workflow (full-feature | quick-fix | qa-only) [%s]: " "$def_wf"
     read -r ans; [ -n "$ans" ] && def_wf="$ans"
     printf "  Dashboard port [%s]: " "$def_port"

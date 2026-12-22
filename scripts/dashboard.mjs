@@ -1,11 +1,35 @@
 #!/usr/bin/env node
-// Local live dashboard for Ai-SDLC (single project, zero external dependencies).
-// Reads <project>/.ai-sdlc/runs/*/events.jsonl and serves artifacts strictly inside <project>/.ai-sdlc/.
+// Local live dashboard for Ai-SDLC (single project, live runs, gate decisions, and embedded PTY terminal).
+// Reads <project>/.ai-sdlc/runs/*/events.jsonl (and active worktrees) and serves artifacts strictly inside .ai-sdlc/.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 import { execSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = path.resolve(HERE, '..');
+const require = createRequire(import.meta.url);
+
+function resolveModulesRoot() {
+  const candidates = [PLUGIN_ROOT];
+  const cliLink = path.join(process.env.HOME || '', '.local', 'bin', 'ai-sdlc');
+  try {
+    if (fs.existsSync(cliLink)) {
+      candidates.push(path.resolve(path.dirname(fs.realpathSync(cliLink)), '..'));
+    }
+  } catch {}
+  for (const dir of candidates) {
+    if (dir && fs.existsSync(path.join(dir, 'node_modules', 'node-pty'))) {
+      return dir;
+    }
+  }
+  return PLUGIN_ROOT;
+}
+
+const MODULES_ROOT = resolveModulesRoot();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -15,6 +39,8 @@ const MIME_TYPES = {
   '.log': 'text/plain; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.jsonl': 'text/plain; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -24,6 +50,42 @@ const MIME_TYPES = {
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
 };
+
+const VENDOR_FILES = {
+  '/vendor/xterm.js': path.join(MODULES_ROOT, 'node_modules', '@xterm', 'xterm', 'lib', 'xterm.js'),
+  '/vendor/xterm.css': path.join(MODULES_ROOT, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'),
+  '/vendor/addon-fit.js': path.join(MODULES_ROOT, 'node_modules', '@xterm', 'addon-fit', 'lib', 'addon-fit.js'),
+};
+
+function ensureSpawnHelperExecutable() {
+  try {
+    const prebuildsDir = path.join(MODULES_ROOT, 'node_modules', 'node-pty', 'prebuilds');
+    if (!fs.existsSync(prebuildsDir)) return;
+    for (const entry of fs.readdirSync(prebuildsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const helper = path.join(prebuildsDir, entry.name, 'spawn-helper');
+      if (fs.existsSync(helper)) {
+        const mode = fs.statSync(helper).mode;
+        if ((mode & 0o111) === 0) fs.chmodSync(helper, 0o755);
+      }
+    }
+  } catch {
+    // Best-effort permission fix for npm allowScripts environments.
+  }
+}
+
+function loadNodePty() {
+  ensureSpawnHelperExecutable();
+  try {
+    return require(path.join(MODULES_ROOT, 'node_modules', 'node-pty'));
+  } catch {
+    return null;
+  }
+}
+
+const pty = loadNodePty();
+const ptySessions = new Map();
+let nextTermSeq = 1;
 
 function parseArgs(argv) {
   const flags = {};
@@ -58,6 +120,10 @@ function safeReadJson(filePath) {
   } catch {
     return null;
   }
+}
+
+function isSafeName(name) {
+  return typeof name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name);
 }
 
 function parseEvents(filePath) {
@@ -111,10 +177,10 @@ function listFilesRecursive(dir, baseDir, maxDepth = 4, depth = 0) {
 function classifyArtifact(relPath) {
   const lower = relPath.toLowerCase();
   if (lower.endsWith('qa-report.html')) return 'qa-report';
-  if (lower.includes('/specs/')) return 'design';
-  if (lower.includes('/plans/')) return 'plan';
+  if (lower.includes('/specs/') || lower.startsWith('specs/')) return 'design';
+  if (lower.includes('/plans/') || lower.startsWith('plans/')) return 'plan';
   if (lower.includes('handoff')) return 'handoff';
-  if (lower.includes('/qa/')) return 'qa';
+  if (lower.includes('/qa/') || lower.startsWith('qa/')) return 'qa';
   return 'other';
 }
 
@@ -162,6 +228,8 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
           summary: '',
           requireFiles: [],
           lastError: null,
+          waiting: null,
+          lastDecision: null,
         });
         orderFromEvents.push(ev.stepId);
       }
@@ -170,6 +238,27 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
       s.round = ev.round || s.round || 1;
       s.activeSince = ev.ts || null;
       s._startMs = tsMs;
+      s.waiting = null;
+    } else if (ev.type === 'step.waiting') {
+      const s = stepMap.get(ev.stepId);
+      if (s) {
+        s.waiting = {
+          question: ev.question || 'Decision needed',
+          options: Array.isArray(ev.options) ? ev.options : ['Approve', 'Request changes'],
+          artifact: ev.artifact || null,
+          since: ev.ts || null,
+        };
+      }
+    } else if (ev.type === 'step.decision') {
+      const s = stepMap.get(ev.stepId);
+      if (s) {
+        s.waiting = null;
+        s.lastDecision = {
+          decision: ev.decision || '',
+          by: ev.by || 'user',
+          ts: ev.ts || null,
+        };
+      }
     } else if (ev.type === 'step.rejected') {
       const s = stepMap.get(ev.stepId);
       if (s) {
@@ -191,6 +280,8 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
           summary: '',
           requireFiles: [],
           lastError: null,
+          waiting: null,
+          lastDecision: null,
         });
         orderFromEvents.push(ev.stepId);
       }
@@ -203,6 +294,7 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
       s.round = ev.round || s.round || 1;
       s.status = ev.type === 'step.completed' ? 'done' : 'failed';
       s.summary = ev.summary || '';
+      s.waiting = null;
       if (ev.type === 'step.completed') s.lastError = null;
     }
   }
@@ -218,7 +310,7 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
           id: def.id,
           title: def.title || def.id,
           type: def.type === 'compact' ? 'compact' : 'step',
-          status: existing.status,
+          status: existing.waiting ? 'waiting' : existing.status,
           round: existing.round,
           maxRounds: def.maxRounds || 1,
           durationMs: existing.durationMs,
@@ -226,6 +318,8 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
           rejections: existing.rejections,
           summary: existing.summary,
           lastError: existing.lastError,
+          waiting: existing.waiting,
+          lastDecision: existing.lastDecision,
           requireFiles: reqFiles,
         });
       } else {
@@ -241,6 +335,8 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
           rejections: 0,
           summary: '',
           lastError: null,
+          waiting: null,
+          lastDecision: null,
           requireFiles: reqFiles,
         });
       }
@@ -252,7 +348,7 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
         id: s.id,
         title: s.title,
         type: s.type,
-        status: s.status,
+        status: s.waiting ? 'waiting' : s.status,
         round: s.round,
         maxRounds: s.maxRounds,
         durationMs: s.durationMs,
@@ -260,34 +356,48 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
         rejections: s.rejections,
         summary: s.summary,
         lastError: s.lastError,
+        waiting: s.waiting,
+        lastDecision: s.lastDecision,
         requireFiles: s.requireFiles,
       });
     }
   }
 
-  const activeStep = steps.find((s) => s.status === 'running') || null;
+  const waitingStep = steps.find((s) => s.status === 'waiting') || null;
+  const activeStep = waitingStep || steps.find((s) => s.status === 'running') || null;
   const failedBlocked = steps.find((s) => s.status === 'failed' && s.round >= s.maxRounds) || null;
   const allDone = steps.length > 0 && steps.every((s) => s.status === 'done');
-  const overallStatus = activeStep
-    ? 'running'
-    : failedBlocked
-      ? 'blocked'
-      : allDone
-        ? 'done'
-        : 'idle';
+  const overallStatus = waitingStep
+    ? 'waiting'
+    : activeStep
+      ? 'running'
+      : failedBlocked
+        ? 'blocked'
+        : allDone
+          ? 'done'
+          : 'idle';
 
   const completedCount = steps.filter((s) => s.status === 'done').length;
   const totalDurationMs = steps.reduce((acc, s) => acc + (s.durationMs || 0), 0);
 
-  // Discover artifacts strictly under .ai-sdlc/ matching this run/feature.
-  const allAiFiles = listFilesRecursive(aiDir, aiDir, 4);
+  // Discover artifacts under <project>/.ai-sdlc/ AND active <worktree>/.ai-sdlc/.
+  const byPath = new Map();
+  const rootFiles = listFilesRecursive(aiDir, aiDir, 4).filter((f) => !f.path.startsWith('worktrees/'));
+  for (const f of rootFiles) byPath.set(f.path, f);
+  if (worktreePath && fs.existsSync(path.join(worktreePath, '.ai-sdlc'))) {
+    const wtAiDir = path.join(worktreePath, '.ai-sdlc');
+    for (const f of listFilesRecursive(wtAiDir, wtAiDir, 4)) {
+      byPath.set(f.path, f);
+    }
+  }
+
   const feature = String(vars.feature || runDirName);
   const runPrefix = `runs/${runDirName}/`;
   const qaPrefix = `qa/${feature}/`;
   const specName = `${feature}-design.md`;
   const planName = `${feature}.md`;
 
-  const artifacts = allAiFiles
+  const artifacts = Array.from(byPath.values())
     .filter((f) => {
       if (f.path.startsWith(runPrefix)) return true;
       if (f.path.startsWith(qaPrefix)) return true;
@@ -302,6 +412,7 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
     feature,
     workflow: workflowName,
     status: overallStatus,
+    waiting: waitingStep && waitingStep.waiting ? { stepId: waitingStep.id, title: waitingStep.title, ...waitingStep.waiting } : null,
     activeStep: activeStep ? { id: activeStep.id, title: activeStep.title, round: activeStep.round, maxRounds: activeStep.maxRounds, activeSince: activeStep.activeSince } : null,
     completedCount,
     totalSteps: steps.length,
@@ -333,12 +444,219 @@ function collectDashboardData(projectDir) {
     .filter((f) => !f.path.startsWith('worktrees/'))
     .map((f) => ({ ...f, category: classifyArtifact(f.path) }));
 
+  const waitingCount = runs.filter((r) => r.status === 'waiting').length;
+
   return {
     projectName: path.basename(projectDir),
     projectDir,
     generatedAt: new Date().toISOString(),
+    waitingCount,
+    terminalAvailable: Boolean(pty),
     runs,
     sharedArtifacts,
+  };
+}
+
+function resolveArtifactFile(projectDir, aiDir, rel, runName) {
+  if (!rel) return null;
+  if (runName && isSafeName(runName)) {
+    const runData = buildRunSummary(projectDir, aiDir, runName);
+    if (runData && runData.worktreePath) {
+      const wtAiDir = path.resolve(runData.worktreePath, '.ai-sdlc');
+      const wtPrefix = wtAiDir.endsWith(path.sep) ? wtAiDir : wtAiDir + path.sep;
+      const wtResolved = path.resolve(wtAiDir, rel);
+      if (wtResolved.startsWith(wtPrefix) && fs.existsSync(wtResolved) && fs.statSync(wtResolved).isFile()) {
+        return wtResolved;
+      }
+    }
+  }
+  const allowedPrefix = aiDir.endsWith(path.sep) ? aiDir : aiDir + path.sep;
+  const resolved = path.resolve(aiDir, rel);
+  if (resolved.startsWith(allowedPrefix) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+    return resolved;
+  }
+  return null;
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk.toString('utf8');
+      if (raw.length > 1024 * 1024) {
+        req.destroy();
+        reject(new Error('Body too large'));
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+// ---- Pure-Node RFC 6455 WebSocket helpers (no ws dependency) ----
+function sendWsFrame(socket, opcode, payloadBuf) {
+  if (socket.destroyed || !socket.writable) return;
+  const len = payloadBuf.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 0x80 | opcode;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  socket.write(Buffer.concat([header, payloadBuf]));
+}
+
+function sendWsJson(socket, obj) {
+  sendWsFrame(socket, 0x1, Buffer.from(JSON.stringify(obj), 'utf8'));
+}
+
+function attachWsDecoder(socket, onMessage, onClose) {
+  let buf = Buffer.alloc(0);
+  socket.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 2) {
+      const b0 = buf[0];
+      const b1 = buf[1];
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let payloadLen = b1 & 0x7f;
+      let offset = 2;
+      if (payloadLen === 126) {
+        if (buf.length < 4) return;
+        payloadLen = buf.readUInt16BE(2);
+        offset = 4;
+      } else if (payloadLen === 127) {
+        if (buf.length < 10) return;
+        payloadLen = Number(buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskLen = masked ? 4 : 0;
+      if (buf.length < offset + maskLen + payloadLen) return;
+      const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+      offset += maskLen;
+      const payload = Buffer.from(buf.subarray(offset, offset + payloadLen));
+      buf = buf.subarray(offset + payloadLen);
+      if (masked && maskKey) {
+        for (let i = 0; i < payload.length; i += 1) {
+          payload[i] ^= maskKey[i % 4];
+        }
+      }
+      if (opcode === 0x8) {
+        sendWsFrame(socket, 0x8, Buffer.alloc(0));
+        socket.end();
+        onClose();
+        return;
+      }
+      if (opcode === 0x9) {
+        sendWsFrame(socket, 0xA, payload);
+        continue;
+      }
+      if (opcode === 0x1 || opcode === 0x0) {
+        onMessage(payload.toString('utf8'));
+      }
+    }
+  });
+  socket.on('close', onClose);
+  socket.on('error', onClose);
+}
+
+function createTerminalSession(projectDir, aiDir, opts = {}) {
+  if (!pty) {
+    throw new Error('node-pty is not available. Run npm install in the Ai-SDLC plugin folder.');
+  }
+  const tool = ['codex', 'claude', 'opencode', 'zsh'].includes(opts.tool) ? opts.tool : 'zsh';
+  const runName = opts.run && isSafeName(opts.run) ? opts.run : null;
+  let cwd = projectDir;
+  if (runName) {
+    const summary = buildRunSummary(projectDir, aiDir, runName);
+    if (summary && summary.worktreePath && fs.existsSync(summary.worktreePath)) {
+      cwd = summary.worktreePath;
+    }
+  }
+  const shell = process.env.SHELL || '/bin/zsh';
+  const cols = Number.isInteger(opts.cols) && opts.cols > 10 ? opts.cols : 100;
+  const rows = Number.isInteger(opts.rows) && opts.rows > 4 ? opts.rows : 24;
+  const id = `term-${nextTermSeq++}`;
+  const label = runName ? `${tool} (${runName})` : tool;
+
+  const term = pty.spawn(shell, ['-il'], {
+    name: 'xterm-256color',
+    cols,
+    rows,
+    cwd,
+    env: { ...process.env, TERM: 'xterm-256color' },
+  });
+
+  const session = {
+    id,
+    tool,
+    label,
+    run: runName,
+    cwd,
+    pid: term.pid,
+    alive: true,
+    exitCode: null,
+    scrollback: '',
+    clients: new Set(),
+    term,
+  };
+
+  term.onData((data) => {
+    session.scrollback += data;
+    if (session.scrollback.length > 65536) {
+      session.scrollback = session.scrollback.slice(-65536);
+    }
+    for (const client of session.clients) {
+      sendWsJson(client, { type: 'data', data });
+    }
+  });
+
+  term.onExit(({ exitCode }) => {
+    session.alive = false;
+    session.exitCode = exitCode;
+    for (const client of session.clients) {
+      sendWsJson(client, { type: 'exit', exitCode });
+    }
+  });
+
+  if (tool !== 'zsh') {
+    setTimeout(() => {
+      if (session.alive) {
+        term.write(`${tool}\r`);
+      }
+    }, 250);
+  }
+
+  ptySessions.set(id, session);
+  return session;
+}
+
+function serializeTerm(s) {
+  return {
+    id: s.id,
+    tool: s.tool,
+    label: s.label,
+    run: s.run,
+    cwd: s.cwd,
+    pid: s.pid,
+    alive: s.alive,
+    exitCode: s.exitCode,
   };
 }
 
@@ -349,6 +667,7 @@ function renderDashboardHtml() {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Ai-SDLC Dashboard</title>
+<link rel="stylesheet" href="/vendor/xterm.css" />
 <style>
   :root {
     --bg: #0a0a0c;
@@ -364,6 +683,8 @@ function renderDashboardHtml() {
     --accent-soft: rgba(94, 156, 255, 0.12);
     --ok: #34d399;
     --ok-soft: rgba(52, 211, 153, 0.12);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.14);
     --bad: #f87171;
     --bad-soft: rgba(248, 113, 113, 0.12);
     --compact: #a78bfa;
@@ -385,6 +706,8 @@ function renderDashboardHtml() {
     --accent-soft: rgba(37, 99, 235, 0.09);
     --ok: #059669;
     --ok-soft: rgba(5, 150, 105, 0.1);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.12);
     --bad: #dc2626;
     --bad-soft: rgba(220, 38, 38, 0.09);
     --compact: #7c3aed;
@@ -402,14 +725,15 @@ function renderDashboardHtml() {
     -webkit-font-smoothing: antialiased;
     font-size: 13.5px;
     line-height: 1.45;
+    overflow: hidden;
   }
   header {
-    height: 52px;
+    height: 50px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 20px;
+    padding: 0 18px;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
@@ -436,24 +760,26 @@ function renderDashboardHtml() {
   }
   .crumb-sep { color: var(--text-3); font-weight: 400; }
   .proj-name { color: var(--text-2); font-weight: 500; }
-  .header-right { display: flex; align-items: center; gap: 12px; }
-  .live-ind {
-    display: inline-flex;
+  .header-right { display: flex; align-items: center; gap: 8px; }
+  .live-ind { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); margin-right: 4px; }
+  .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); animation: pulse 2.2s ease-in-out infinite; }
+  .alert-pill {
+    display: none;
     align-items: center;
     gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--warn-soft);
+    color: var(--warn);
     font-size: 12px;
-    color: var(--text-2);
+    font-weight: 600;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    animation: pulse 1.8s ease-in-out infinite;
   }
-  .pulse {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--ok);
-    animation: pulse 2.2s ease-in-out infinite;
-  }
+  .alert-pill.visible { display: inline-flex; }
   @keyframes pulse {
     0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.4; transform: scale(0.85); }
+    50% { opacity: 0.55; transform: scale(0.95); }
   }
   .icon-btn {
     border: 1px solid var(--border);
@@ -470,7 +796,17 @@ function renderDashboardHtml() {
     transition: background 0.12s, color 0.12s, border-color 0.12s;
   }
   .icon-btn:hover { background: var(--surface-hover); color: var(--text); border-color: var(--border-strong); }
+  .icon-btn.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 500; }
+  .icon-btn.primary:hover { filter: brightness(1.08); }
+  .icon-btn.warn { background: var(--warn); color: #111; border-color: transparent; font-weight: 600; }
+  .icon-btn.warn:hover { filter: brightness(1.08); }
 
+  .workspace {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
   main {
     flex: 1;
     display: grid;
@@ -485,7 +821,7 @@ function renderDashboardHtml() {
     min-height: 0;
   }
   .aside-head {
-    padding: 14px 16px 8px;
+    padding: 12px 16px 8px;
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
@@ -527,22 +863,9 @@ function renderDashboardHtml() {
     border-radius: 2px;
     background: var(--accent);
   }
-  .run-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 13px;
-    font-weight: 500;
-  }
-  .run-name {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .run-item.waiting { border: 1px solid rgba(245, 158, 11, 0.35); background: var(--warn-soft); }
+  .run-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 500; }
+  .run-name { display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .run-sub {
     margin-top: 3px;
     padding-left: 16px;
@@ -552,29 +875,16 @@ function renderDashboardHtml() {
     color: var(--text-3);
     font-variant-numeric: tabular-nums;
   }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: var(--text-3);
-  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-3); }
   .dot.done { background: var(--ok); }
   .dot.running { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .dot.waiting { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
   .dot.failed, .dot.blocked { background: var(--bad); }
 
-  .content {
-    overflow-y: auto;
-    padding: 28px 36px 48px;
-    min-width: 0;
-  }
+  .content { overflow-y: auto; padding: 24px 32px 36px; min-width: 0; }
   .inner { max-width: 980px; margin: 0 auto; }
 
-  .empty {
-    max-width: 480px;
-    margin: 90px auto 0;
-    text-align: center;
-  }
+  .empty { max-width: 500px; margin: 72px auto 0; text-align: center; }
   .empty h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
   .empty p { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
   .cmd-box {
@@ -590,35 +900,59 @@ function renderDashboardHtml() {
     color: var(--text);
   }
 
-  .run-head {
+  /* Decision Banner */
+  .decision-card {
+    background: var(--warn-soft);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 18px;
+  }
+  .decision-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 14px;
+    gap: 12px;
+    margin-bottom: 8px;
   }
-  .run-head h2 {
-    margin: 0;
-    font-size: 22px;
+  .decision-title {
     font-weight: 600;
-    letter-spacing: -0.02em;
-  }
-  .meta-row {
-    margin-top: 6px;
+    color: var(--warn);
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px 14px;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .decision-q { font-size: 14px; font-weight: 500; margin-bottom: 12px; color: var(--text); }
+  .decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .decision-input {
+    flex: 1;
+    min-width: 200px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
     font-size: 12.5px;
+    outline: none;
+  }
+  .decision-input:focus { border-color: var(--warn); }
+  .decision-meta {
+    margin-top: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11.5px;
     color: var(--text-2);
   }
-  .meta-row code {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--text);
-    background: var(--surface-hover);
-    padding: 1px 6px;
-    border-radius: 4px;
-  }
+
+  .run-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+  .run-head h2 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
+  .meta-row { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12.5px; color: var(--text-2); }
+  .meta-row code { font-family: var(--mono); font-size: 11.5px; color: var(--text); background: var(--surface-hover); padding: 1px 6px; border-radius: 4px; }
   .status-badge {
     display: inline-flex;
     align-items: center;
@@ -628,244 +962,76 @@ function renderDashboardHtml() {
     padding: 4px 10px;
     border-radius: 999px;
     text-transform: capitalize;
-    letter-spacing: 0.01em;
     background: var(--surface-hover);
     color: var(--text-2);
     flex-shrink: 0;
   }
   .status-badge.running { background: var(--accent-soft); color: var(--accent); }
+  .status-badge.waiting { background: var(--warn-soft); color: var(--warn); }
   .status-badge.done { background: var(--ok-soft); color: var(--ok); }
   .status-badge.blocked, .status-badge.failed { background: var(--bad-soft); color: var(--bad); }
 
-  .progress-track {
-    width: 100%;
-    height: 4px;
-    background: var(--surface-active);
-    border-radius: 999px;
-    overflow: hidden;
-    margin: 14px 0 12px;
-  }
-  .progress-fill {
-    height: 100%;
-    background: var(--accent);
-    border-radius: 999px;
-    transition: width 0.3s ease;
-  }
+  .progress-track { width: 100%; height: 4px; background: var(--surface-active); border-radius: 999px; overflow: hidden; margin: 12px 0; }
+  .progress-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
+  .progress-fill.waiting { background: var(--warn); }
   .progress-fill.done { background: var(--ok); }
   .progress-fill.blocked { background: var(--bad); }
 
-  .stat-strip {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 24px;
-    font-size: 12.5px;
-    color: var(--text-2);
-    margin-bottom: 22px;
-    font-variant-numeric: tabular-nums;
-  }
+  .stat-strip { display: flex; flex-wrap: wrap; gap: 22px; font-size: 12.5px; color: var(--text-2); margin-bottom: 18px; font-variant-numeric: tabular-nums; }
   .stat-strip strong { color: var(--text); font-weight: 600; }
 
-  .tabs {
-    display: inline-flex;
-    gap: 4px;
-    border-bottom: 1px solid var(--border);
-    width: 100%;
-    margin-bottom: 18px;
-  }
-  .tab {
-    border: none;
-    background: transparent;
-    color: var(--text-2);
-    font-size: 13px;
-    font-weight: 500;
-    padding: 8px 4px 10px;
-    margin-right: 18px;
-    cursor: pointer;
-    position: relative;
-    transition: color 0.12s;
-  }
+  .tabs { display: inline-flex; gap: 4px; border-bottom: 1px solid var(--border); width: 100%; margin-bottom: 16px; }
+  .tab { border: none; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 500; padding: 8px 4px 10px; margin-right: 18px; cursor: pointer; position: relative; }
   .tab:hover { color: var(--text); }
   .tab.active { color: var(--text); }
-  .tab.active::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: -1px;
-    height: 2px;
-    background: var(--text);
-    border-radius: 2px;
-  }
-  .tab-count {
-    margin-left: 5px;
-    font-size: 11px;
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
-  }
+  .tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--text); border-radius: 2px; }
+  .tab-count { margin-left: 5px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
   /* Timeline */
   .timeline { display: flex; flex-direction: column; }
-  .step {
-    display: grid;
-    grid-template-columns: 28px 1fr auto;
-    gap: 0 12px;
-    align-items: start;
-    position: relative;
-    padding-bottom: 18px;
-  }
+  .step { display: grid; grid-template-columns: 28px 1fr auto; gap: 0 12px; align-items: start; position: relative; padding-bottom: 16px; }
   .step:last-child { padding-bottom: 4px; }
-  .step-rail {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    height: 100%;
-    position: relative;
-  }
-  .step:not(:last-child) .step-rail::after {
-    content: "";
-    position: absolute;
-    top: 22px;
-    bottom: -18px;
-    width: 1px;
-    background: var(--border);
-  }
+  .step-rail { display: flex; flex-direction: column; align-items: center; height: 100%; position: relative; }
+  .step:not(:last-child) .step-rail::after { content: ""; position: absolute; top: 22px; bottom: -16px; width: 1px; background: var(--border); }
   .step.done:not(:last-child) .step-rail::after { background: var(--ok-soft); }
   .step-node {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--bg);
-    border: 1.5px solid var(--border-strong);
-    color: var(--text-3);
-    z-index: 1;
-    margin-top: 1px;
+    width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: var(--bg); border: 1.5px solid var(--border-strong); color: var(--text-3); z-index: 1; margin-top: 1px;
   }
   .step.done .step-node { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
   .step.running .step-node { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .step.waiting .step-node { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
   .step.failed .step-node { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
   .step.pending .step-title { color: var(--text-2); }
   .step-body { min-width: 0; }
   .step-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .step-title { font-size: 13.5px; font-weight: 500; color: var(--text); }
   .step-id { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
-  .tag {
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: var(--surface-hover);
-    color: var(--text-2);
-  }
+  .tag { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--surface-hover); color: var(--text-2); }
   .tag.compact { background: var(--compact-soft); color: var(--compact); }
   .tag.round { background: var(--accent-soft); color: var(--accent); font-variant-numeric: tabular-nums; }
-  .step-summary {
-    margin-top: 4px;
-    font-size: 12.5px;
-    color: var(--text-2);
-    line-height: 1.5;
-  }
-  .step-error {
-    margin-top: 6px;
-    font-size: 12px;
-    color: var(--bad);
-    background: var(--bad-soft);
-    padding: 6px 10px;
-    border-radius: 6px;
-  }
-  .step-time {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
-    padding-top: 2px;
-    white-space: nowrap;
-  }
+  .tag.wait { background: var(--warn-soft); color: var(--warn); }
+  .step-summary { margin-top: 4px; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
+  .step-error { margin-top: 6px; font-size: 12px; color: var(--bad); background: var(--bad-soft); padding: 6px 10px; border-radius: 6px; }
+  .step-time { font-family: var(--mono); font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; padding-top: 2px; white-space: nowrap; }
   .step.running .step-time { color: var(--accent); font-weight: 500; }
+  .step.waiting .step-time { color: var(--warn); font-weight: 600; }
 
   /* Artifacts */
-  .art-layout {
-    display: grid;
-    grid-template-columns: 240px 1fr;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--surface);
-    overflow: hidden;
-    min-height: 440px;
-    height: calc(100vh - 290px);
-  }
-  .art-list {
-    border-right: 1px solid var(--border);
-    overflow-y: auto;
-    padding: 8px;
-  }
-  .art-group-label {
-    font-size: 10.5px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-3);
-    padding: 8px 8px 4px;
-  }
-  .art-btn {
-    width: 100%;
-    text-align: left;
-    border: none;
-    background: transparent;
-    color: var(--text-2);
-    padding: 6px 9px;
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 12.5px;
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    transition: background 0.1s, color 0.1s;
-  }
+  .art-layout { display: grid; grid-template-columns: 230px 1fr; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; min-height: 360px; height: 48vh; }
+  .art-list { border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; }
+  .art-group-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); padding: 8px 8px 4px; }
+  .art-btn { width: 100%; text-align: left; border: none; background: transparent; color: var(--text-2); padding: 6px 9px; border-radius: 6px; cursor: pointer; font-size: 12.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .art-btn:hover { background: var(--surface-hover); color: var(--text); }
   .art-btn.active { background: var(--surface-active); color: var(--text); font-weight: 500; }
-  .art-pane {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-  }
-  .art-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 9px 14px;
-    border-bottom: 1px solid var(--border);
-    font-size: 12px;
-    color: var(--text-2);
-  }
-  .art-path {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .art-body {
-    flex: 1;
-    overflow: auto;
-    padding: 18px 22px;
-  }
-  .art-body pre {
-    margin: 0;
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-size: 12.5px;
-    line-height: 1.55;
-    font-family: var(--mono);
-  }
+  .art-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .art-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-2); }
+  .art-path { font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .art-body { flex: 1; overflow: auto; padding: 18px 22px; }
+  .art-body pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; line-height: 1.55; font-family: var(--mono); }
   .art-body img { max-width: 100%; border-radius: 6px; border: 1px solid var(--border); }
   .art-body video { max-width: 100%; border-radius: 6px; }
-  .art-body iframe { width: 100%; height: 100%; min-height: 360px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  .art-body iframe { width: 100%; height: 100%; min-height: 320px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
   .md { max-width: 72ch; }
   .md h1 { font-size: 18px; margin: 4px 0 12px; letter-spacing: -0.015em; }
   .md h2 { font-size: 15px; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
@@ -875,6 +1041,60 @@ function renderDashboardHtml() {
   .md code { background: var(--surface-hover); padding: 1px 5px; border-radius: 4px; font-family: var(--mono); font-size: 12px; }
   .md pre { background: var(--bg); border: 1px solid var(--border); padding: 12px; border-radius: 7px; overflow-x: auto; margin: 10px 0; }
   .muted { color: var(--text-3); }
+
+  /* Interactive Terminal Dock */
+  .term-resizer {
+    height: 5px;
+    background: var(--border);
+    cursor: row-resize;
+    flex-shrink: 0;
+    transition: background 0.12s;
+  }
+  .term-resizer:hover { background: var(--accent); }
+  .term-dock {
+    height: 290px;
+    min-height: 120px;
+    flex-shrink: 0;
+    background: #0c0c0f;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+  }
+  .term-dock.collapsed { height: 36px; min-height: 36px; }
+  .term-bar {
+    height: 36px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    gap: 10px;
+  }
+  .term-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; min-width: 0; }
+  .term-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: var(--text-2);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .term-tab.active { background: var(--surface-active); color: var(--text); border-color: var(--border); }
+  .term-tab-close { font-size: 13px; color: var(--text-3); margin-left: 2px; }
+  .term-tab-close:hover { color: var(--bad); }
+  .term-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .term-cwd { font-family: var(--mono); font-size: 11px; color: var(--text-3); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .term-stage { flex: 1; position: relative; min-height: 0; padding: 6px 10px; background: #0c0c0f; }
+  .term-pane { position: absolute; inset: 6px 10px; display: none; }
+  .term-pane.active { display: block; }
+  .term-empty { height: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -886,20 +1106,46 @@ function renderDashboardHtml() {
     <span id="projName" class="proj-name">loading…</span>
   </h1>
   <div class="header-right">
+    <span id="alertPill" class="alert-pill">Decision Needed</span>
     <span class="live-ind"><span class="pulse"></span>Live</span>
+    <button class="icon-btn" id="notifyBtn" type="button" onclick="enableNotifications()">Alerts</button>
+    <button class="icon-btn" id="termToggleBtn" type="button" onclick="toggleTerminalDock()">Terminal</button>
     <button class="icon-btn" id="themeBtn" type="button" onclick="toggleTheme()">Light</button>
   </div>
 </header>
-<main>
-  <aside>
-    <div class="aside-head"><span>Runs</span><span id="runCount" class="muted">0</span></div>
-    <input id="runSearch" class="aside-search" type="search" placeholder="Filter runs…" oninput="renderSidebar()" style="display:none;" />
-    <div class="run-list" id="runList"></div>
-  </aside>
-  <section class="content" id="content">
-    <div class="inner"><div class="empty"><p>Loading project runs…</p></div></div>
+<div class="workspace">
+  <main>
+    <aside>
+      <div class="aside-head"><span>Runs</span><span id="runCount" class="muted">0</span></div>
+      <input id="runSearch" class="aside-search" type="search" placeholder="Filter runs…" oninput="renderSidebar()" style="display:none;" />
+      <div class="run-list" id="runList"></div>
+    </aside>
+    <section class="content" id="content">
+      <div class="inner"><div class="empty"><p>Loading project runs…</p></div></div>
+    </section>
+  </main>
+  <div class="term-resizer" id="termResizer"></div>
+  <section class="term-dock" id="termDock">
+    <div class="term-bar">
+      <div class="term-tabs" id="termTabs"><span class="muted" style="font-size:12px;">Interactive Terminal</span></div>
+      <div class="term-controls">
+        <span class="term-cwd" id="termCwd"></span>
+        <button class="icon-btn primary" type="button" onclick="launchTerminal('codex')">+ Codex</button>
+        <button class="icon-btn" type="button" onclick="launchTerminal('claude')">+ Claude</button>
+        <button class="icon-btn" type="button" onclick="launchTerminal('opencode')">+ OpenCode</button>
+        <button class="icon-btn" type="button" onclick="launchTerminal('zsh')">+ Shell</button>
+        <button class="icon-btn" id="dockCollapseBtn" type="button" onclick="toggleTerminalDock()">Hide</button>
+      </div>
+    </div>
+    <div class="term-stage" id="termStage">
+      <div class="term-empty" id="termEmpty">
+        <span>Click <strong>+ Codex</strong>, <strong>+ Claude</strong>, or <strong>+ Shell</strong> to start an interactive session in this run's worktree.</span>
+      </div>
+    </div>
   </section>
-</main>
+</div>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
 <script>
   let state = null;
   let selectedRun = null;
@@ -907,6 +1153,11 @@ function renderDashboardHtml() {
   let selectedArtifact = null;
   let loadedArtifactKey = null;
   let lastRenderSig = '';
+  let lastWaitingKey = '';
+
+  const terms = new Map();
+  let activeTermId = null;
+  let dockCollapsed = false;
 
   const savedTheme = localStorage.getItem('ai-sdlc-theme') || 'dark';
   document.documentElement.setAttribute('data-theme', savedTheme);
@@ -917,6 +1168,16 @@ function renderDashboardHtml() {
     document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('ai-sdlc-theme', next);
     document.getElementById('themeBtn').textContent = next === 'dark' ? 'Light' : 'Dark';
+  }
+
+  function enableNotifications() {
+    if (!('Notification' in window)) return;
+    Notification.requestPermission().then(p => {
+      document.getElementById('notifyBtn').textContent = p === 'granted' ? 'Alerts On' : 'Alerts';
+    });
+  }
+  if ('Notification' in window && Notification.permission === 'granted') {
+    document.getElementById('notifyBtn').textContent = 'Alerts On';
   }
 
   function esc(s) {
@@ -945,7 +1206,7 @@ function renderDashboardHtml() {
 
   function stepElapsed(s) {
     let ms = s.durationMs || 0;
-    if (s.status === 'running' && s.activeSince) {
+    if ((s.status === 'running' || s.status === 'waiting') && s.activeSince) {
       const start = Date.parse(s.activeSince);
       if (start) ms += Math.max(0, Date.now() - start);
     }
@@ -955,6 +1216,7 @@ function renderDashboardHtml() {
   function stepIcon(status) {
     if (status === 'done') return '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L4.8 8.5L9.5 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     if (status === 'failed') return '<svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    if (status === 'waiting') return '<span style="font-size:9px;font-weight:700;">!</span>';
     if (status === 'running') return '<span style="width:6px;height:6px;border-radius:50%;background:currentColor;"></span>';
     return '';
   }
@@ -992,6 +1254,32 @@ function renderDashboardHtml() {
     return run.artifacts.length > 0 ? run.artifacts : state.sharedArtifacts;
   }
 
+  function viewArtifact(relPath) {
+    selectedTab = 'artifacts';
+    selectedArtifact = relPath;
+    loadedArtifactKey = null;
+    lastRenderSig = '';
+    render();
+  }
+
+  async function submitDecision(runName, stepId, decision) {
+    if (!decision || !String(decision).trim()) return;
+    const sendCb = document.getElementById('sendToTermCb');
+    const sendToTerminal = sendCb ? sendCb.checked : true;
+    await fetch('/api/decide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        run: runName,
+        stepId,
+        decision: String(decision).trim(),
+        sendToTerminal,
+        terminalId: activeTermId,
+      }),
+    });
+    await refresh();
+  }
+
   function renderSidebar() {
     if (!state) return;
     document.getElementById('runCount').textContent = state.runs.length;
@@ -1006,10 +1294,11 @@ function renderDashboardHtml() {
     }
     el.innerHTML = list.map(r => {
       const total = r.steps.reduce((a, s) => a + stepElapsed(s), 0);
-      return '<div class="run-item ' + (r.run === selectedRun ? 'active' : '') + '" onclick="selectRun(\\'' + esc(r.run) + '\\')">' +
+      const subLabel = r.status === 'waiting' ? 'Decision needed' : (r.activeStep ? r.activeStep.id : r.status);
+      return '<div class="run-item ' + (r.run === selectedRun ? 'active' : '') + ' ' + (r.status === 'waiting' ? 'waiting' : '') + '" onclick="selectRun(\\'' + esc(r.run) + '\\')">' +
         '<div class="run-top"><span class="run-name"><span class="dot ' + esc(r.status) + '"></span>' + esc(r.run) + '</span>' +
         '<span class="muted" style="font-size:11px;font-variant-numeric:tabular-nums;">' + r.completedCount + '/' + r.totalSteps + '</span></div>' +
-        '<div class="run-sub"><span>' + esc(r.activeStep ? r.activeStep.id : r.status) + '</span><span data-run-timer="' + esc(r.run) + '">' + fmtDur(total) + '</span></div>' +
+        '<div class="run-sub"><span>' + esc(subLabel) + '</span><span data-run-timer="' + esc(r.run) + '">' + fmtDur(total) + '</span></div>' +
       '</div>';
     }).join('');
   }
@@ -1017,13 +1306,13 @@ function renderDashboardHtml() {
   async function openArtifact(relPath, force) {
     const artifacts = currentArtifacts();
     const meta = artifacts.find(a => a.path === relPath);
-    const key = meta ? (meta.path + ':' + meta.size + ':' + meta.mtime) : relPath;
+    const key = (selectedRun || '') + ':' + (meta ? (meta.path + ':' + meta.size + ':' + meta.mtime) : relPath);
     selectedArtifact = relPath;
     document.querySelectorAll('.art-btn').forEach(b => b.classList.toggle('active', b.dataset.path === relPath));
     const pathEl = document.getElementById('artPath');
     if (pathEl) pathEl.textContent = '.ai-sdlc/' + relPath;
     const openLink = document.getElementById('artOpenLink');
-    const url = '/api/artifact?path=' + encodeURIComponent(relPath);
+    const url = '/api/artifact?path=' + encodeURIComponent(relPath) + (selectedRun ? '&run=' + encodeURIComponent(selectedRun) : '');
     if (openLink) openLink.href = url;
     if (!force && loadedArtifactKey === key) return;
     loadedArtifactKey = key;
@@ -1065,6 +1354,27 @@ function renderDashboardHtml() {
   function render() {
     if (!state) return;
     document.getElementById('projName').textContent = state.projectName;
+
+    const waitingRuns = state.runs.filter(r => r.status === 'waiting');
+    const pill = document.getElementById('alertPill');
+    if (waitingRuns.length > 0) {
+      pill.textContent = waitingRuns.length + ' Decision Needed';
+      pill.classList.add('visible');
+      document.title = '(' + waitingRuns.length + ') Decision Needed — Ai-SDLC';
+      const wk = waitingRuns.map(r => r.run + ':' + r.waiting.stepId + ':' + (r.waiting.since || '')).join('|');
+      if (wk !== lastWaitingKey) {
+        lastWaitingKey = wk;
+        if ('Notification' in window && Notification.permission === 'granted') {
+          const first = waitingRuns[0];
+          new Notification('Ai-SDLC: Decision Needed (' + first.run + ')', { body: first.waiting.question });
+        }
+      }
+    } else {
+      pill.classList.remove('visible');
+      document.title = 'Ai-SDLC Dashboard';
+      lastWaitingKey = '';
+    }
+
     if (state.runs.length === 0) {
       renderSidebar();
       const content = document.getElementById('content');
@@ -1072,7 +1382,7 @@ function renderDashboardHtml() {
         lastRenderSig = 'empty';
         content.innerHTML = '<div class="inner"><div class="empty">' +
           '<h2>No runs yet</h2>' +
-          '<p>Start a lifecycle run and its stages, live timing, and artifacts will appear here.</p>' +
+          '<p>Start a lifecycle run from the terminal below or via CLI, and its stages, live timing, gates, and artifacts will appear here.</p>' +
           '<div class="cmd-box"><span>ai-sdlc start full-feature --name my-feature --feature my-feature</span>' +
           '<button class="icon-btn" type="button" onclick="copyText(\\'ai-sdlc start full-feature --name my-feature --feature my-feature\\', this)">Copy</button></div>' +
         '</div></div>';
@@ -1081,7 +1391,7 @@ function renderDashboardHtml() {
     }
 
     if (!selectedRun || !state.runs.some(r => r.run === selectedRun)) {
-      selectedRun = state.runs[0].run;
+      selectedRun = (waitingRuns[0] || state.runs[0]).run;
     }
     renderSidebar();
 
@@ -1091,12 +1401,12 @@ function renderDashboardHtml() {
       selectedArtifact = artifacts[0] ? artifacts[0].path : null;
     }
 
-    // Avoid rebuilding DOM on poll when only running elapsed time changed.
     const sig = JSON.stringify({
       run: run.run,
       tab: selectedTab,
       status: run.status,
       completed: run.completedCount,
+      waiting: run.waiting,
       steps: run.steps.map(s => [s.id, s.status, s.round, s.summary, s.lastError, s.durationMs]),
       arts: artifacts.map(a => [a.path, a.size, a.mtime]),
       selArt: selectedArtifact
@@ -1107,21 +1417,46 @@ function renderDashboardHtml() {
     const totalMs = run.steps.reduce((a, s) => a + stepElapsed(s), 0);
     const pct = run.totalSteps > 0 ? Math.round((run.completedCount / run.totalSteps) * 100) : 0;
 
+    let decisionHtml = '';
+    if (run.waiting) {
+      const opts = (run.waiting.options && run.waiting.options.length > 0) ? run.waiting.options : ['Approve', 'Request changes'];
+      const optBtns = opts.map((opt, idx) =>
+        '<button type="button" class="icon-btn ' + (idx === 0 ? 'warn' : '') + '" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', \\'' + esc(opt) + '\\')">' + esc(opt) + '</button>'
+      ).join('');
+      const artLink = run.waiting.artifact
+        ? '<button type="button" class="icon-btn" onclick="viewArtifact(\\'' + esc(run.waiting.artifact) + '\\')">Review ' + esc(run.waiting.artifact) + '</button>'
+        : '';
+      decisionHtml = '<div class="decision-card">' +
+        '<div class="decision-head"><span class="decision-title">Action Required — ' + esc(run.waiting.title) + ' (' + esc(run.waiting.stepId) + ')</span>' + artLink + '</div>' +
+        '<div class="decision-q">' + esc(run.waiting.question) + '</div>' +
+        '<div class="decision-actions">' +
+          optBtns +
+          '<input id="customDecisionInput" class="decision-input" type="text" placeholder="Or type custom feedback / answer…" onkeydown="if(event.key===\\'Enter\\') submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', this.value)" />' +
+          '<button type="button" class="icon-btn primary" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', document.getElementById(\\'customDecisionInput\\').value)">Send</button>' +
+        '</div>' +
+        '<div class="decision-meta">' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="sendToTermCb" checked /> Also type reply into active terminal</label>' +
+          (run.waiting.since ? '<span>Waiting since ' + new Date(run.waiting.since).toLocaleTimeString() + '</span>' : '') +
+        '</div>' +
+      '</div>';
+    }
+
     let bodyHtml = '';
     if (selectedTab === 'timeline') {
       const stepsHtml = run.steps.map(s => {
         const el = stepElapsed(s);
         const compactTag = s.type === 'compact' ? '<span class="tag compact">compact</span>' : '';
         const roundTag = s.maxRounds > 1 ? '<span class="tag round">R' + (s.round || 0) + '/' + s.maxRounds + '</span>' : '';
+        const waitTag = s.status === 'waiting' ? '<span class="tag wait">decision needed</span>' : '';
         const summary = s.summary ? '<div class="step-summary">' + esc(s.summary) + '</div>' : '';
         const err = s.lastError ? '<div class="step-error">' + esc(s.lastError) + '</div>' : '';
         return '<div class="step ' + esc(s.status) + '">' +
           '<div class="step-rail"><div class="step-node">' + stepIcon(s.status) + '</div></div>' +
           '<div class="step-body">' +
-            '<div class="step-title-row"><span class="step-title">' + esc(s.title) + '</span><span class="step-id">' + esc(s.id) + '</span>' + compactTag + roundTag + '</div>' +
+            '<div class="step-title-row"><span class="step-title">' + esc(s.title) + '</span><span class="step-id">' + esc(s.id) + '</span>' + compactTag + roundTag + waitTag + '</div>' +
             summary + err +
           '</div>' +
-          '<div class="step-time" data-step-timer="' + esc(s.id) + '">' + (el > 0 || s.status === 'running' ? fmtDur(el) : '') + '</div>' +
+          '<div class="step-time" data-step-timer="' + esc(s.id) + '">' + (el > 0 || s.status === 'running' || s.status === 'waiting' ? fmtDur(el) : '') + '</div>' +
         '</div>';
       }).join('');
       bodyHtml = '<div class="timeline">' + stepsHtml + '</div>';
@@ -1159,14 +1494,15 @@ function renderDashboardHtml() {
     const content = document.getElementById('content');
     const scrollTop = content.scrollTop;
     content.innerHTML = '<div class="inner">' +
+      decisionHtml +
       '<div class="run-head"><div>' +
         '<h2>' + esc(run.run) + '</h2>' +
         '<div class="meta-row">' +
           '<span>' + esc(run.workflow) + '</span>' +
           (run.branch ? '<code>' + esc(run.branch) + '</code>' : '') +
-          (run.worktreePath ? '<span>Isolated worktree</span>' : '') +
+          (run.worktreePath ? '<code>worktree: ' + esc(run.worktreePath) + '</code>' : '') +
         '</div>' +
-      '</div><span class="status-badge ' + esc(run.status) + '"><span class="dot ' + esc(run.status) + '"></span>' + esc(run.status) + '</span></div>' +
+      '</div><span class="status-badge ' + esc(run.status) + '"><span class="dot ' + esc(run.status) + '"></span>' + esc(run.status === 'waiting' ? 'Decision Needed' : run.status) + '</span></div>' +
       '<div class="progress-track"><div class="progress-fill ' + esc(run.status) + '" style="width:' + pct + '%"></div></div>' +
       '<div class="stat-strip">' +
         '<span>Stage <strong>' + esc(run.activeStep ? run.activeStep.id : (run.status === 'done' ? 'Complete' : run.status)) + '</strong></span>' +
@@ -1186,6 +1522,176 @@ function renderDashboardHtml() {
     }
   }
 
+  // ---- Interactive Terminal (xterm.js + WebSocket + node-pty) ----
+  function toggleTerminalDock() {
+    dockCollapsed = !dockCollapsed;
+    const dock = document.getElementById('termDock');
+    dock.classList.toggle('collapsed', dockCollapsed);
+    document.getElementById('dockCollapseBtn').textContent = dockCollapsed ? 'Show' : 'Hide';
+    if (!dockCollapsed) fitActiveTerm();
+  }
+
+  function fitActiveTerm() {
+    if (!activeTermId || dockCollapsed) return;
+    const entry = terms.get(activeTermId);
+    if (!entry) return;
+    try {
+      entry.fit.fit();
+      if (entry.ws && entry.ws.readyState === WebSocket.OPEN) {
+        entry.ws.send(JSON.stringify({ type: 'resize', cols: entry.xterm.cols, rows: entry.xterm.rows }));
+      }
+      entry.xterm.focus();
+    } catch {}
+  }
+
+  function renderTermTabs() {
+    const tabsEl = document.getElementById('termTabs');
+    const emptyEl = document.getElementById('termEmpty');
+    const cwdEl = document.getElementById('termCwd');
+    if (terms.size === 0) {
+      tabsEl.innerHTML = '<span class="muted" style="font-size:12px;">Interactive Terminal</span>';
+      if (emptyEl) emptyEl.style.display = 'flex';
+      cwdEl.textContent = '';
+      return;
+    }
+    if (emptyEl) emptyEl.style.display = 'none';
+    tabsEl.innerHTML = Array.from(terms.values()).map(t =>
+      '<button type="button" class="term-tab ' + (t.id === activeTermId ? 'active' : '') + '" onclick="selectTerm(\\'' + esc(t.id) + '\\')">' +
+        '<span class="dot ' + (t.alive ? 'running' : 'failed') + '"></span>' +
+        '<span>' + esc(t.label) + '</span>' +
+        '<span class="term-tab-close" onclick="event.stopPropagation(); closeTerm(\\'' + esc(t.id) + '\\')">×</span>' +
+      '</button>'
+    ).join('');
+    const active = terms.get(activeTermId);
+    cwdEl.textContent = active ? active.cwd : '';
+  }
+
+  function selectTerm(id) {
+    activeTermId = id;
+    for (const t of terms.values()) {
+      t.el.classList.toggle('active', t.id === id);
+    }
+    renderTermTabs();
+    setTimeout(fitActiveTerm, 20);
+  }
+
+  async function closeTerm(id) {
+    const t = terms.get(id);
+    if (!t) return;
+    try { t.ws && t.ws.close(); } catch {}
+    try { t.xterm.dispose(); } catch {}
+    t.el.remove();
+    terms.delete(id);
+    await fetch('/api/terminals?id=' + encodeURIComponent(id), { method: 'DELETE' });
+    if (activeTermId === id) {
+      const next = terms.keys().next().value || null;
+      if (next) selectTerm(next);
+      else { activeTermId = null; renderTermTabs(); }
+    } else {
+      renderTermTabs();
+    }
+  }
+
+  function attachTerm(meta) {
+    if (terms.has(meta.id)) {
+      selectTerm(meta.id);
+      return;
+    }
+    if (typeof Terminal === 'undefined') {
+      alert('xterm.js failed to load. Check node_modules in Ai-SDLC.');
+      return;
+    }
+    const stage = document.getElementById('termStage');
+    const el = document.createElement('div');
+    el.className = 'term-pane';
+    stage.appendChild(el);
+
+    const xterm = new Terminal({
+      cursorBlink: true,
+      fontSize: 12.5,
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      theme: { background: '#0c0c0f', foreground: '#ededf0', cursor: '#5e9cff' },
+      scrollback: 5000,
+    });
+    const fit = new FitAddon.FitAddon();
+    xterm.loadAddon(fit);
+    xterm.open(el);
+
+    const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(wsProto + '//' + location.host + '/ws/terminal?id=' + encodeURIComponent(meta.id));
+    const entry = { ...meta, xterm, fit, el, ws };
+    terms.set(meta.id, entry);
+
+    xterm.onData(data => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'input', data }));
+      }
+    });
+    ws.onopen = () => {
+      fitActiveTerm();
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'data') xterm.write(msg.data);
+        else if (msg.type === 'exit') {
+          entry.alive = false;
+          xterm.write('\\r\\n\\x1b[33m[process exited with code ' + msg.exitCode + ']\\x1b[0m\\r\\n');
+          renderTermTabs();
+        }
+      } catch {}
+    };
+
+    selectTerm(meta.id);
+  }
+
+  async function launchTerminal(tool) {
+    if (dockCollapsed) toggleTerminalDock();
+    const res = await fetch('/api/terminals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tool, run: selectedRun || null }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Could not start terminal.');
+      return;
+    }
+    attachTerm(data);
+  }
+
+  async function restoreTerminals() {
+    try {
+      const res = await fetch('/api/terminals');
+      if (!res.ok) return;
+      const list = await res.json();
+      for (const meta of list) {
+        if (meta.alive) attachTerm(meta);
+      }
+    } catch {}
+  }
+
+  // Drag resize for terminal dock
+  (() => {
+    const resizer = document.getElementById('termResizer');
+    const dock = document.getElementById('termDock');
+    let dragging = false;
+    resizer.addEventListener('mousedown', () => { dragging = true; document.body.style.userSelect = 'none'; });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const h = Math.max(120, Math.min(window.innerHeight - 200, window.innerHeight - e.clientY));
+      dock.style.height = h + 'px';
+      fitActiveTerm();
+    });
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      document.body.style.userSelect = '';
+      fitActiveTerm();
+    });
+    window.addEventListener('resize', fitActiveTerm);
+  })();
+
   async function refresh() {
     try {
       const res = await fetch('/api/runs');
@@ -1198,7 +1704,7 @@ function renderDashboardHtml() {
   setInterval(() => {
     if (!state) return;
     for (const r of state.runs) {
-      if (r.status !== 'running') continue;
+      if (r.status !== 'running' && r.status !== 'waiting') continue;
       const totalMs = r.steps.reduce((a, s) => a + stepElapsed(s), 0);
       const sideEl = document.querySelector('[data-run-timer="' + r.run + '"]');
       if (sideEl) sideEl.textContent = fmtDur(totalMs);
@@ -1206,7 +1712,7 @@ function renderDashboardHtml() {
         const totalEl = document.getElementById('totalTimer');
         if (totalEl) totalEl.textContent = fmtDur(totalMs);
         for (const s of r.steps) {
-          if (s.status !== 'running') continue;
+          if (s.status !== 'running' && s.status !== 'waiting') continue;
           const cell = document.querySelector('[data-step-timer="' + s.id + '"]');
           if (cell) cell.textContent = fmtDur(stepElapsed(s));
         }
@@ -1215,6 +1721,7 @@ function renderDashboardHtml() {
   }, 1000);
 
   refresh();
+  restoreTerminals();
   setInterval(refresh, 3000);
 </script>
 </body>
@@ -1245,12 +1752,25 @@ function startServer() {
     process.exit(1);
   }
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/index.html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(renderDashboardHtml());
+      return;
+    }
+
+    if (VENDOR_FILES[reqUrl.pathname]) {
+      const f = VENDOR_FILES[reqUrl.pathname];
+      if (!fs.existsSync(f)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Missing vendor asset; run npm install in Ai-SDLC');
+        return;
+      }
+      const ext = path.extname(f).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      fs.createReadStream(f).pipe(res);
       return;
     }
 
@@ -1261,11 +1781,96 @@ function startServer() {
       return;
     }
 
+    if (reqUrl.pathname === '/api/decide' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const runName = body.run;
+        const stepId = body.stepId;
+        const decision = typeof body.decision === 'string' ? body.decision.trim() : '';
+        if (!isSafeName(runName) || !isSafeName(stepId) || !decision) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Invalid run, stepId, or decision' }));
+          return;
+        }
+        const evPath = path.join(aiDir, 'runs', runName, 'events.jsonl');
+        if (!fs.existsSync(evPath)) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Run not found' }));
+          return;
+        }
+        const events = parseEvents(evPath);
+        let round = 1;
+        for (const e of events) {
+          if (e.stepId === stepId && e.round) round = e.round;
+        }
+        const record = {
+          ts: new Date().toISOString(),
+          type: 'step.decision',
+          stepId,
+          round,
+          decision,
+          by: 'dashboard',
+        };
+        fs.appendFileSync(evPath, JSON.stringify(record) + '\n', 'utf8');
+
+        let sentToTerminal = false;
+        if (body.sendToTerminal) {
+          let target = body.terminalId ? ptySessions.get(body.terminalId) : null;
+          if (!target || !target.alive) {
+            target = Array.from(ptySessions.values()).find((s) => s.alive && s.run === runName)
+              || Array.from(ptySessions.values()).find((s) => s.alive);
+          }
+          if (target && target.alive) {
+            target.term.write(decision + '\r');
+            sentToTerminal = true;
+          }
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, decision, sentToTerminal }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/terminals' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(Array.from(ptySessions.values()).map(serializeTerm)));
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/terminals' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const session = createTerminalSession(projectDir, aiDir, body);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(serializeTerm(session)));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/terminals' && req.method === 'DELETE') {
+      const id = reqUrl.searchParams.get('id') || '';
+      const session = ptySessions.get(id);
+      if (session) {
+        try { session.term.kill(); } catch {}
+        ptySessions.delete(id);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
     if (reqUrl.pathname === '/api/artifact') {
       const rel = reqUrl.searchParams.get('path') || '';
-      const resolved = path.resolve(aiDir, rel);
-      const allowedPrefix = aiDir.endsWith(path.sep) ? aiDir : aiDir + path.sep;
-      if (!rel || !resolved.startsWith(allowedPrefix) || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      const runName = reqUrl.searchParams.get('run') || '';
+      const resolved = resolveArtifactFile(projectDir, aiDir, rel, runName);
+      if (!resolved) {
         res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'Artifact not found or outside .ai-sdlc/' }));
         return;
@@ -1278,6 +1883,61 @@ function startServer() {
 
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not found');
+  });
+
+  server.on('upgrade', (req, socket) => {
+    const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    if (reqUrl.pathname !== '/ws/terminal') {
+      socket.destroy();
+      return;
+    }
+    const id = reqUrl.searchParams.get('id') || '';
+    const session = ptySessions.get(id);
+    const key = req.headers['sec-websocket-key'];
+    if (!session || !key) {
+      socket.destroy();
+      return;
+    }
+    const accept = crypto
+      .createHash('sha1')
+      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+
+    socket.write([
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${accept}`,
+      '',
+      '',
+    ].join('\r\n'));
+
+    session.clients.add(socket);
+    if (session.scrollback) {
+      sendWsJson(socket, { type: 'data', data: session.scrollback });
+    }
+    if (!session.alive) {
+      sendWsJson(socket, { type: 'exit', exitCode: session.exitCode });
+    }
+
+    attachWsDecoder(
+      socket,
+      (raw) => {
+        try {
+          const msg = JSON.parse(raw);
+          if (msg.type === 'input' && typeof msg.data === 'string' && session.alive) {
+            session.term.write(msg.data);
+          } else if (msg.type === 'resize' && Number.isInteger(msg.cols) && Number.isInteger(msg.rows) && session.alive) {
+            session.term.resize(Math.max(10, msg.cols), Math.max(4, msg.rows));
+          }
+        } catch {
+          // Ignore malformed control packet.
+        }
+      },
+      () => {
+        session.clients.delete(socket);
+      },
+    );
   });
 
   server.listen(port, '127.0.0.1', () => {

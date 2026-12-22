@@ -21,6 +21,8 @@ Workflow commands (no long paths needed):
   verify <workflow|file>        Validate a workflow JSON file
   start <workflow> [args...]    Start a workflow run (alias: init)
   next --run <name>             Show the one active step to do now
+  wait <step> --run <name> ...  Mark active step waiting for user decision/gate
+  decide <step> --run <name>    Record user decision for a waiting step
   done <step> --run <name> ...  Mark the active step complete (checks proof)
   status --run <name>           Show progress for a run
   cleanup --run <name>          Remove an isolated worktree when finished
@@ -37,7 +39,7 @@ CMD="${1:-help}"
 [ "$#" -gt 0 ] && shift
 
 case "$CMD" in
-  list|verify|next|done|status|cleanup)
+  list|verify|next|wait|decide|done|status|cleanup)
     exec node "$PLUGIN_DIR/scripts/workflow.mjs" "$CMD" "$@"
     ;;
   start|init)

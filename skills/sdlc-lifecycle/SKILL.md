@@ -56,27 +56,25 @@ For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` 
 3. **Start the tracked run & open the dashboard.** Run `ai-sdlc start full-feature --name <short-topic> --feature <short-topic>`
    (or `node <plugin>/scripts/workflow.mjs start full-feature --name <short-topic> --feature <short-topic>` if `ai-sdlc`
    is not on `PATH`). Do **not** pass `--no-dashboard` unless the user explicitly asks. This creates
-   `.ai-sdlc/runs/<short-topic>/events.jsonl` and automatically launches and opens the live dashboard. Then drive
-   the run strictly via `ai-sdlc next --run <short-topic>` and `ai-sdlc done <step-id> --run <short-topic> --summary "..."`
+   `.ai-sdlc/runs/<short-topic>/events.jsonl`, creates an isolated worktree at `.ai-sdlc/worktrees/<short-topic>`
+   on `feature/<short-topic>` (when `useWorktree: true`, the default), and automatically launches and opens the live
+   dashboard. If `worktreePath` is returned, perform all file edits, builds, and git commits inside `worktreePath`.
+   Then drive the run strictly via `ai-sdlc next --run <short-topic>` and `ai-sdlc done <step-id> --run <short-topic> --summary "..."`
    (never skip `done` or only check `status`). All artifacts live inside `.ai-sdlc/` (`specs/`, `plans/`, `qa/`, `runs/`).
-4. **Clean project check** (rule 12). Run `git status --porcelain --untracked-files=no`. If it prints anything, show
-   the list (and, for information only, the untracked files) and ask the user to choose; never stash, discard or
-   mix silently:
+4. **Clean project check** (rule 12). When running in an isolated worktree (`worktreePath` set), the worktree is already clean from `baseBranch` — verify it and continue. When running in-place (`useWorktree: false`), run `git status --porcelain --untracked-files=no`. If it prints anything, call `ai-sdlc wait clean-and-branch --run <short-topic> --question "..." --options "Build on top,Commit first,Separate worktree"`, show the list (and untracked files for information only), and wait for the user's choice; never stash, discard or mix silently:
    - **Build on top**: keep the changes and branch from them. Record their paths in the ledger as pre-existing;
      every implementer brief says to commit only its own files (`git commit -- <paths>`), every reviewer brief says
      to leave the pre-existing paths out, and the final report lists them separately.
    - **Commit them first**: the user commits; then continue.
-   - **Separate worktree**: create one with superpowers:using-git-worktrees and work there.
-5. **Branch** (rule 11). Record the current branch as the base in the design doc and, later, in the ledger. Then
-   `git switch -c feature/<short-topic>`. Work in this folder (no worktree unless chosen in step 4).
+   - **Separate worktree**: create one with superpowers:using-git-worktrees (or `ai-sdlc start --worktree`) and work there.
+5. **Branch** (rule 11). Record the base branch and `feature/<short-topic>` in the design doc and ledger. When `useWorktree: false`, run `git switch -c feature/<short-topic>`. When `worktreePath` is active, `ai-sdlc start` already created `feature/<short-topic>` in `.ai-sdlc/worktrees/<short-topic>`.
 6. **Run the lifecycle** under `.ai-sdlc/lifecycle-rules.md`, in order:
    1. superpowers:brainstorming (gate 1: the user approves the design doc at `.ai-sdlc/specs/<feature>-design.md`). With a Figma link, use the **`figma-bridge` MCP**
       (`get_design_context`, `save_screenshots`, `get_selection`, etc.) to export a full-board overview PNG to `.ai-sdlc/qa/<feature>/figma/board-overview.png` and map every
       section/frame to a screen (rule 4). Never suggest or fall back to a different Figma connector; if `figma-bridge` tools
       are missing, tell the user to run `scripts/install.sh` for this tool and restart it. Phrase every question in plain
-      product/UI words. The design adds the Testable behaviours section (rule 13). After Gate 1 approval, run `ai-sdlc done design --run <short-topic> --summary "..."`.
-   2. superpowers:writing-plans (saving to `.ai-sdlc/plans/<feature>.md`), then the QA-author dispatch (rule 13, saving to `.ai-sdlc/qa/<feature>/test-cases.md`); gate 2: the user approves the plan and the
-      test cases together. Every UI task gets a visual-check step (rule 5). Execution method: subagent-driven,
+      product/UI words. The design adds the Testable behaviours section (rule 13). Before asking for Gate 1 approval (or any clarifying question), run `ai-sdlc wait design --run <short-topic> --question "Approve design doc for <feature>?" --options "Approve,Request changes" --artifact "specs/<feature>-design.md"` so the dashboard alerts the user. After Gate 1 approval (via chat or dashboard), run `ai-sdlc done design --run <short-topic> --summary "..."`.
+   2. superpowers:writing-plans (saving to `.ai-sdlc/plans/<feature>.md`), then the QA-author dispatch (rule 13, saving to `.ai-sdlc/qa/<feature>/test-cases.md`); gate 2: run `ai-sdlc wait plan-and-tests --run <short-topic> --question "Approve implementation plan and QA test cases?" --options "Approve,Request changes" --artifact "plans/<feature>.md"` and present plan and test cases together for Gate 2 approval. Every UI task gets a visual-check step (rule 5). Execution method: subagent-driven,
       unless the user chose otherwise. After Gate 2 approval, run `ai-sdlc done plan-and-tests --run <short-topic> --summary "..."`.
    3. superpowers:subagent-driven-development: no questions from here (rules 1–3, 6, 7). After its final review:
       the QA stage and fix loop (rules 13–14), then the report (`bash <plugin>/scripts/qa-report.sh

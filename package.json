@@ -1,9 +1,19 @@
 {
   "name": "ai-sdlc",
-  "version": "1.9.3",
+  "version": "1.9.4",
   "description": "AI-native dev lifecycle skills for Claude Code, OpenCode, Antigravity and Codex",
   "type": "module",
   "main": ".opencode/plugins/ai-sdlc.js",
   "license": "MIT",
-  "keywords": ["sdlc", "lifecycle", "skills", "workflow"]
+  "keywords": [
+    "sdlc",
+    "lifecycle",
+    "skills",
+    "workflow"
+  ],
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0"
+  }
 }

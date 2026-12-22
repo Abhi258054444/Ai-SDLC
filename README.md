@@ -48,7 +48,7 @@ Disabling `superpowers@claude-plugins-official` ensures only the pinned `superpo
 
 ```bash
 opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2
-opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.3
+opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.4
 ```
 
 ### Antigravity
@@ -60,8 +60,8 @@ git clone --branch v7.0.2 --depth 1 https://github.com/obra/superpowers.git "$HO
 agy plugin uninstall superpowers   # if a marketplace copy is installed
 agy plugin install "$HOME/.ai-sdlc/vendor/superpowers-7.0.2"
 
-git clone --branch v1.9.3 --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git "$HOME/.ai-sdlc/vendor/ai-sdlc-1.9.3"
-agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.9.3"
+git clone --branch v1.9.4 --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git "$HOME/.ai-sdlc/vendor/ai-sdlc-1.9.4"
+agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.9.4"
 ```
 
 ### Codex

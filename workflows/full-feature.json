@@ -11,14 +11,14 @@
       "id": "clean-and-branch",
       "title": "Clean project check and feature branch",
       "dependsOn": ["start-checks"],
-      "instructions": "Check git status --porcelain --untracked-files=no (rule 12). If dirty, ask the user before continuing. Record the base branch and switch to feature/{feature} (rule 11)."
+      "instructions": "If worktreePath is already active, verify the clean worktree and base branch. Otherwise check git status --porcelain --untracked-files=no (rule 12); if dirty, call ai-sdlc wait and ask the user before continuing, then switch to feature/{feature} (rule 11)."
     },
     {
       "id": "design",
       "title": "Design doc (Gate 1)",
       "dependsOn": ["clean-and-branch"],
       "requireFiles": [".ai-sdlc/specs/{feature}-design.md"],
-      "instructions": "Run superpowers:brainstorming under rules 1 and 4 and save the design doc to .ai-sdlc/specs/{feature}-design.md. If a Figma link is provided, use the figma-bridge MCP (never another Figma connector) to export the full-board Figma overview, add a Testable behaviours section (rule 13), and get user approval before proceeding."
+      "instructions": "Run superpowers:brainstorming under rules 1 and 4 and save the design doc to .ai-sdlc/specs/{feature}-design.md. If a Figma link is provided, use the figma-bridge MCP (never another Figma connector) to export the full-board Figma overview and add a Testable behaviours section (rule 13). When ready for Gate 1 approval (or asking a clarifying question), run ai-sdlc wait design --run {run} --question \"...\" --options \"Approve,Request changes\" --artifact \"specs/{feature}-design.md\" and wait for user approval before proceeding."
     },
     {
       "id": "plan-and-tests",
@@ -28,7 +28,7 @@
         ".ai-sdlc/plans/{feature}.md",
         ".ai-sdlc/qa/{feature}/test-cases.md"
       ],
-      "instructions": "Run superpowers:writing-plans (visual-check steps on UI tasks, rule 5) saving to .ai-sdlc/plans/{feature}.md, then dispatch the QA-author agent to write .ai-sdlc/qa/{feature}/test-cases.md. Present plan and test cases together for Gate 2 approval."
+      "instructions": "Run superpowers:writing-plans (visual-check steps on UI tasks, rule 5) saving to .ai-sdlc/plans/{feature}.md, then dispatch the QA-author agent to write .ai-sdlc/qa/{feature}/test-cases.md. Run ai-sdlc wait plan-and-tests --run {run} --question \"Approve implementation plan and QA test cases?\" --options \"Approve,Request changes\" --artifact \"plans/{feature}.md\" and present plan and test cases together for Gate 2 approval."
     },
     {
       "id": "compact-after-plan",
@@ -88,7 +88,7 @@
       "dependsOn": ["compact-after-review"],
       "maxRounds": 10,
       "requireFiles": [".ai-sdlc/qa/{feature}/qa-results.jsonl"],
-      "instructions": "Run rule-13 preflight (build + install debug app, check device), then dispatch the QA runner for phone then tablet. Record evidence to .ai-sdlc/qa/{feature}/qa-results.jsonl. If any P1/P2 fails, fix in one subagent (debug mode at 2 reopens) and mark this step fail to run the next round; mark pass when clean."
+      "instructions": "Run rule-13 preflight (build + install debug app, check device), then dispatch the QA runner for phone then tablet. Record evidence to .ai-sdlc/qa/{feature}/qa-results.jsonl. If Smart Pause hits an external blocker, call ai-sdlc wait qa-loop --run {run} --question \"...\" --options \"Unblocked / Retry,Park blocked TCs\". If any P1/P2 fails, fix in one subagent (debug mode at 2 reopens) and mark this step fail to run the next round; mark pass when clean."
     },
     {
       "id": "final-verify",
