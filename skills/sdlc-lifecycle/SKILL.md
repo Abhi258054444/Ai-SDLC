@@ -1,6 +1,6 @@
 ---
 name: sdlc-lifecycle
-description: Start, resume, set up, check, or learn from a feature built with the Ai-SDLC lifecycle (superpowers brainstorming → writing-plans → subagent-driven-development → finishing, under 15 lifecycle rules). Use for "sdlc-lifecycle <feature request + Figma links>" to build a new feature, "sdlc-lifecycle resume" to continue one after a usage limit or a switch between Claude Code, OpenCode and Antigravity, "sdlc-lifecycle init" to set up a project, "sdlc-lifecycle doctor" to check one, "sdlc-lifecycle fix \"<issue>\"" to fix an issue found after handoff, and "sdlc-lifecycle learn [what was missed]" to turn a missed issue into a generalized, conflict-checked rule.
+description: Start, resume, set up, check, or learn from a feature built with the Ai-SDLC lifecycle (superpowers brainstorming → writing-plans → subagent-driven-development → finishing, under 15 lifecycle rules). Use for "sdlc-lifecycle <feature request + Figma links>" to build a new feature, "sdlc-lifecycle resume" to continue one after a usage limit or a switch between Claude Code, OpenCode, Antigravity and Codex, "sdlc-lifecycle init" to set up a project, "sdlc-lifecycle doctor" to check one, "sdlc-lifecycle fix \"<issue>\"" to fix an issue found after handoff, and "sdlc-lifecycle learn [what was missed]" to turn a missed issue into a generalized, conflict-checked rule.
 ---
 
 # SDLC lifecycle
@@ -73,7 +73,7 @@ Argument: `resume`, `init`, `doctor`, `learn` or `fix` → that mode. Anything e
    The ledger's first line names the plan.
 3. Follow superpowers:subagent-driven-development's resume rules: tasks with a `Task N: complete` line are done;
    continue at the first task without one. Never redo completed work. Keep the commit trailer the earlier tasks
-   used (rule 9). The ledger lives in the project, so this works from any of the three tools.
+   used (rule 9). The ledger lives in the project, so this works from any of the four tools.
 4. If every task is complete, continue at the first stage without a ledger line, in order: final review → QA
    steps (rule 14; a QA round without its line is re-run; if paused with `QA: paused — ...`, re-run preflight and
    continue with the rule-14 fix if `fail` ids exist, else re-test the unblocked `not-run` and `blocked` ids in the

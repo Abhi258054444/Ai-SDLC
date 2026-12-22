@@ -2,7 +2,7 @@
 # ai-sdlc doctor: checks that a project is set up for the lifecycle and that each installed AI tool has
 # exactly one superpowers, pinned at 7.0.2, plus ai-sdlc. Read-only: changes nothing.
 #
-# Usage: doctor.sh [--project-only] [--tool <claude|opencode|antigravity>] [dir]
+# Usage: doctor.sh [--project-only] [--tool <claude|opencode|antigravity|codex>] [dir]
 #   dir             any folder inside the project (default: .); project = git rev-parse --show-toplevel
 #   --project-only  skip the per-tool checks
 #   --tool <name>   run the per-tool checks for that tool only (the tool the lifecycle runs in); other tools
@@ -18,6 +18,7 @@
 #   AI_SDLC_CLAUDE_CLI    Claude Code CLI   (default: claude on PATH)
 #   AI_SDLC_AGY_CLI       Antigravity CLI   (default: agy on PATH)
 #   AI_SDLC_OPENCODE_CLI  OpenCode CLI      (default: opencode on PATH, else the OpenCode.app CLI)
+#   AI_SDLC_CODEX_CLI     Codex CLI         (default: codex on PATH)
 # A tool that is absent is skipped with an INFO line.
 
 PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,15 +34,15 @@ AGENTS_MARKER='<!-- ai-sdlc:start -->'
 PROJECT_ONLY=0
 TOOL=""
 DIR="."
-usage_error() { echo "FAIL usage: $1"; echo "usage: doctor.sh [--project-only] [--tool <claude|opencode|antigravity>] [dir]"; exit 2; }
+usage_error() { echo "FAIL usage: $1"; echo "usage: doctor.sh [--project-only] [--tool <claude|opencode|antigravity|codex>] [dir]"; exit 2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --project-only) PROJECT_ONLY=1 ;;
     --tool)
       [ "$#" -ge 2 ] || usage_error "--tool needs a value"
-      case "$2" in claude|opencode|antigravity) TOOL="$2" ;; *) usage_error "unknown tool '$2'" ;; esac
+      case "$2" in claude|opencode|antigravity|codex) TOOL="$2" ;; *) usage_error "unknown tool '$2'" ;; esac
       shift ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) usage_error "unknown option $1" ;;
     *) DIR="$1" ;;
   esac
@@ -284,7 +285,59 @@ check_opencode() {
   check_opencode_spec ai_sdlc_installed ai-sdlc "$ai_spec" "$out"
 }
 
-for t in claude antigravity opencode; do
+check_codex() {
+  local cli out res cfg="$HOME/.codex/config.toml"
+  cli=$(find_cli "${AI_SDLC_CODEX_CLI:-}" codex)
+  if [ -z "$cli" ]; then
+    report INFO superpowers_single_pinned "codex: Codex CLI not found, skipped"
+    report INFO ai_sdlc_installed "codex: Codex CLI not found, skipped"
+    return
+  fi
+  if ! out=$(cd "$PROJECT" && "$cli" plugin list --marketplace ai-sdlc --json 2>/dev/null); then
+    report FAIL superpowers_single_pinned "codex: '$cli plugin list --marketplace ai-sdlc --json' failed"
+    report FAIL ai_sdlc_installed "codex: '$cli plugin list --marketplace ai-sdlc --json' failed"
+    return
+  fi
+  if [ "$HAVE_NODE" = 0 ]; then
+    report FAIL superpowers_single_pinned "codex: node not found (needed to read plugin list JSON)"
+    report FAIL ai_sdlc_installed "codex: node not found (needed to read plugin list JSON)"
+    return
+  fi
+  res=$(node -e '
+    let parsed; try { parsed = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) { parsed = null; }
+    const list = parsed && Array.isArray(parsed.installed) ? parsed.installed : null;
+    if (!list) { console.log("SP|ERR|plugin list output is not a JSON object with installed[]"); console.log("AI|ERR|plugin list output is not a JSON object with installed[]"); process.exit(0); }
+    const v = process.argv[1], av = (process.argv[2] || "").replace(/^v/, "");
+    const id = p => p.pluginId || p.id || p.name || "";
+    const name = p => p.name || id(p).split("@")[0];
+    const on = p => p.installed !== false && p.enabled === true;
+    const sp = list.filter(p => name(p) === "superpowers");
+    const pinned = sp.find(p => id(p) === "superpowers@ai-sdlc" && on(p) && String(p.version || "").replace(/^v/, "") === v);
+    const others = sp.filter(p => id(p) !== "superpowers@ai-sdlc" && on(p));
+    const desc = p => id(p) + " " + (p.version || "unknown");
+    if (pinned && others.length === 0) console.log("SP|PASS|superpowers@ai-sdlc " + v + " enabled, no other superpowers enabled");
+    else {
+      const why = [];
+      if (!pinned) why.push("superpowers@ai-sdlc " + v + " not enabled" + (sp.length ? " (installed: " + sp.map(desc).join(", ") + ")" : ""));
+      if (others.length) why.push("also enabled: " + others.map(desc).join(", "));
+      console.log("SP|FAIL|" + why.join("; ") + " (reinstall with scripts/install.sh codex)");
+    }
+    const ai = list.find(p => id(p) === "ai-sdlc@ai-sdlc" && on(p));
+    const aiVer = ai ? String(ai.version || "").replace(/^v/, "") : "";
+    if (!ai) console.log("AI|FAIL|ai-sdlc@ai-sdlc not enabled (install with scripts/install.sh codex)");
+    else if (!av || aiVer !== av) console.log("AI|FAIL|ai-sdlc@ai-sdlc " + (ai.version || "unknown") + " enabled, expected " + (av || "unknown") + " (run: codex plugin marketplace upgrade ai-sdlc && codex plugin add ai-sdlc@ai-sdlc)");
+    else console.log("AI|PASS|ai-sdlc@ai-sdlc " + ai.version + " enabled");
+  ' "$SP_VERSION" "${PLUGIN_VERSION#v}" <<<"$out")
+  emit superpowers_single_pinned codex "$(sed -n 's/^SP|//p' <<<"$res")"
+  emit ai_sdlc_installed codex "$(sed -n 's/^AI|//p' <<<"$res")"
+  if [ -f "$cfg" ] && grep -qE '^[[:space:]]*multi_agent[[:space:]]*=[[:space:]]*true' "$cfg"; then
+    report INFO codex_multi_agent "multi_agent = true in $cfg"
+  else
+    report INFO codex_multi_agent "multi_agent = true not set in $cfg (add [features] multi_agent = true for subagent dispatch)"
+  fi
+}
+
+for t in claude antigravity opencode codex; do
   if [ -z "$TOOL" ] || [ "$TOOL" = "$t" ]; then "check_$t"; fi
 done
 

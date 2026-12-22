@@ -1,0 +1,36 @@
+{
+  "name": "ai-sdlc",
+  "version": "1.8.0",
+  "description": "AI-native dev lifecycle: brainstorm, plan, implement with subagents, review and finish, built on superpowers",
+  "author": {
+    "name": "Abhi258054444"
+  },
+  "homepage": "https://github.com/Abhi258054444/Ai-SDLC",
+  "repository": "https://github.com/Abhi258054444/Ai-SDLC",
+  "license": "MIT",
+  "keywords": [
+    "sdlc",
+    "lifecycle",
+    "skills",
+    "workflow"
+  ],
+  "skills": "./skills/",
+  "hooks": {},
+  "interface": {
+    "displayName": "AI SDLC",
+    "shortDescription": "AI-native dev lifecycle built on superpowers v7.0.2",
+    "longDescription": "Packages the sdlc-lifecycle skill (15 lifecycle rules covering brainstorming, planning, subagent-driven implementation, visual checks, QA, and clean local finishing), Android testing skills, and per-project templates.",
+    "developerName": "Abhi258054444",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "sdlc-lifecycle init",
+      "sdlc-lifecycle doctor"
+    ],
+    "websiteURL": "https://github.com/Abhi258054444/Ai-SDLC"
+  }
+}

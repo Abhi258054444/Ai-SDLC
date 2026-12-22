@@ -1,10 +1,15 @@
 {
   "name": "ai-sdlc",
   "displayName": "AI SDLC",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "AI-native dev lifecycle: brainstorm, plan, implement with subagents, review and finish",
   "category": "Developer Tools",
-  "keywords": ["sdlc", "lifecycle", "skills", "workflow"],
+  "keywords": [
+    "sdlc",
+    "lifecycle",
+    "skills",
+    "workflow"
+  ],
   "homepage": "https://github.com/Abhi258054444/Ai-SDLC",
   "repository": "https://github.com/Abhi258054444/Ai-SDLC",
   "license": "MIT"

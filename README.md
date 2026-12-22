@@ -1,12 +1,12 @@
 # Ai-SDLC
 
-An installable AI-native software development lifecycle plugin for **Claude Code**, **OpenCode**, and **Antigravity**, built on [superpowers](https://github.com/obra/superpowers) (pinned at `v7.0.2`).
+An installable AI-native software development lifecycle plugin for **Claude Code**, **OpenCode**, **Antigravity**, and **Codex**, built on [superpowers](https://github.com/obra/superpowers) (pinned at `v7.0.2`).
 
 It packages the `sdlc-lifecycle` skill (with 15 lifecycle rules covering brainstorming, planning, subagent-driven implementation, visual checks, a QA stage, and clean local finishing), Android testing skills and architecture reference, and per-project templates (`.ai-sdlc/`).
 
 ## Install
 
-Prerequisites: `git`, `node`, and the CLI for each AI tool you use (`claude`, `opencode`, `agy`). On macOS, if `opencode` is not on `PATH`, the scripts also check `/Applications/OpenCode.app/Contents/Resources/opencode-cli`.
+Prerequisites: `git`, `node`, and the CLI for each AI tool you use (`claude`, `opencode`, `agy`, `codex`). On macOS, if `opencode` is not on `PATH`, the scripts also check `/Applications/OpenCode.app/Contents/Resources/opencode-cli`.
 
 ### Automated install (recommended)
 
@@ -19,7 +19,7 @@ cd Ai-SDLC
 # Preview what will run
 bash scripts/install.sh --dry-run all
 
-# Install for all detected tools (or pass: claude | opencode | antigravity)
+# Install for all detected tools (or pass: claude | opencode | antigravity | codex)
 bash scripts/install.sh all
 ```
 
@@ -48,7 +48,7 @@ Disabling `superpowers@claude-plugins-official` ensures only the pinned `superpo
 
 ```bash
 opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2
-opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0
+opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0
 ```
 
 ### Antigravity
@@ -60,8 +60,25 @@ git clone --branch v7.0.2 --depth 1 https://github.com/obra/superpowers.git "$HO
 agy plugin uninstall superpowers   # if a marketplace copy is installed
 agy plugin install "$HOME/.ai-sdlc/vendor/superpowers-7.0.2"
 
-git clone --branch v1.7.0 --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git "$HOME/.ai-sdlc/vendor/ai-sdlc-1.7.0"
-agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.7.0"
+git clone --branch v1.8.0 --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git "$HOME/.ai-sdlc/vendor/ai-sdlc-1.8.0"
+agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.8.0"
+```
+
+### Codex
+
+`scripts/install.sh codex` adds the `ai-sdlc` marketplace and installs both plugins from it (with `superpowers` pinned to `v7.0.2`):
+
+```bash
+codex plugin marketplace add Abhi258054444/Ai-SDLC
+codex plugin add ai-sdlc@ai-sdlc
+codex plugin add superpowers@ai-sdlc
+```
+
+For subagent dispatch inside Codex, enable multi-agent support in `~/.codex/config.toml`:
+
+```toml
+[features]
+multi_agent = true
 ```
 
 ### Verify installation
@@ -69,7 +86,7 @@ agy plugin install "$HOME/.ai-sdlc/vendor/ai-sdlc-1.7.0"
 From inside any initialized project repository, run:
 
 ```bash
-bash /path/to/Ai-SDLC/scripts/doctor.sh --tool claude   # or opencode | antigravity
+bash /path/to/Ai-SDLC/scripts/doctor.sh --tool claude   # or opencode | antigravity | codex
 ```
 
 ## Start a feature
@@ -77,7 +94,7 @@ bash /path/to/Ai-SDLC/scripts/doctor.sh --tool claude   # or opencode | antigrav
 Open your AI tool inside your project repository and invoke `sdlc-lifecycle` with your feature request (and any Figma links):
 
 - **Claude Code:** `/ai-sdlc:sdlc-lifecycle <feature request + Figma links>`
-- **OpenCode / Antigravity:** ask the agent to run `sdlc-lifecycle <feature request + Figma links>`
+- **OpenCode / Antigravity / Codex:** ask the agent to run `sdlc-lifecycle <feature request + Figma links>`
 
 What happens:
 1. **Start checks:** runs `doctor.sh --tool <current tool>` (verifies pinned `superpowers` `7.0.2`, `ai-sdlc`, and `.ai-sdlc/` with a current `lifecycle-rules.md` stamp) and reads `.ai-sdlc/` project files.
@@ -87,10 +104,10 @@ What happens:
 
 ## Resume
 
-If a run hits a usage limit or you want to switch between Claude Code, OpenCode, and Antigravity mid-feature, open the project in any of the three tools and invoke:
+If a run hits a usage limit or you want to switch between Claude Code, OpenCode, Antigravity, and Codex mid-feature, open the project in any of the four tools and invoke:
 
 - **Claude Code:** `/ai-sdlc:sdlc-lifecycle resume`
-- **OpenCode / Antigravity:** ask the agent to run `sdlc-lifecycle resume`
+- **OpenCode / Antigravity / Codex:** ask the agent to run `sdlc-lifecycle resume`
 
 Because progress lives in the project's ledger (`<project>/.superpowers/sdd/<plan>/progress.md`), any tool can pick up at the first task without a `complete` line (or at final review / finishing) while preserving the earlier commit trailer.
 
@@ -151,7 +168,7 @@ Open the file locally in your browser. Videos sit next to it in `videos/`, and t
 
 If your team's repository already has `.ai-sdlc/` and `AGENTS.md` committed:
 
-1. Install `ai-sdlc` and pinned `superpowers` `v7.0.2` for your tool(s) using the **Install** steps above (`git clone https://github.com/Abhi258054444/Ai-SDLC.git` and `bash Ai-SDLC/scripts/install.sh <claude|opencode|antigravity|all>`).
+1. Install `ai-sdlc` and pinned `superpowers` `v7.0.2` for your tool(s) using the **Install** steps above (`git clone https://github.com/Abhi258054444/Ai-SDLC.git` and `bash Ai-SDLC/scripts/install.sh <claude|opencode|antigravity|codex|all>`).
 2. Open the project repository in your AI tool (no need to re-run `init`).
 3. Verify the setup by running `sdlc-lifecycle doctor` in your tool or from the terminal inside the project:
    ```bash

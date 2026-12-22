@@ -8,7 +8,7 @@ This guide covers two maintenance workflows:
 
 ## 1. Raising the pinned `superpowers` version
 
-`ai-sdlc` pins `https://github.com/obra/superpowers.git` to an exact release tag and commit `sha` (`v7.0.2` / `22f0b463e7a5e579904dd6211a520321035526f7`) across Claude Code, OpenCode, and Antigravity.
+`ai-sdlc` pins `https://github.com/obra/superpowers.git` to an exact release tag and commit `sha` (`v7.0.2` / `22f0b463e7a5e579904dd6211a520321035526f7`) across Claude Code, OpenCode, Antigravity, and Codex.
 
 ### Steps in the `Ai-SDLC` repository
 
@@ -18,12 +18,12 @@ This guide covers two maintenance workflows:
    ```
    If the tag is annotated, dereference it (`^{}`) to obtain the commit `sha` (not the tag object SHA).
 
-2. **Update `.claude-plugin/marketplace.json`**:
+2. **Update `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`**:
    - Under the `superpowers` entry in `plugins`:
-     - Update `"version"` (without leading `v`, e.g. `"7.0.2"` → `"7.1.0"`).
-     - Update `"description"` if it mentions the version.
-     - Update `"source.ref"` to the new tag (e.g. `"v7.1.0"`).
-     - Update `"source.sha"` to the exact 40-character commit `sha`.
+     - Update `"version"` (without leading `v`, e.g. `"7.0.2"` → `"7.1.0"`) in `.claude-plugin/marketplace.json`.
+     - Update `"description"` if it mentions the version in `.claude-plugin/marketplace.json`.
+     - Update `"source.ref"` to the new tag (e.g. `"v7.1.0"`) in both `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`.
+     - Update `"source.sha"` to the exact 40-character commit `sha` in `.claude-plugin/marketplace.json`.
 
 3. **Update `scripts/install.sh`**:
    - Update `SP_VERSION` (without `v`) and `SP_SHA` (the full commit `sha`).
@@ -33,7 +33,7 @@ This guide covers two maintenance workflows:
      - Antigravity `vendor_clone` tag + `sha` verification
 
 4. **Update `scripts/doctor.sh`**:
-   - Update `SP_VERSION` so `superpowers_single_pinned` checks for the new version across all three tools.
+   - Update `SP_VERSION` so `superpowers_single_pinned` checks for the new version across all four tools.
 
 5. **Update docs and tests**:
    - Update version references in `README.md`, `UPGRADE.md`, `skills/sdlc-lifecycle/SKILL.md`, and `skills/sdlc-lifecycle/references/tool-notes.md`.
@@ -53,10 +53,11 @@ Because users will need an updated `ai-sdlc` release to pick up the new pin, con
 
 ### Steps in the `Ai-SDLC` repository
 
-1. **Bump the version in all three manifests and `package.json`** (keep them identical, e.g. `1.0.0` → `1.1.0`):
+1. **Bump the version in all four manifests and `package.json`** (keep them identical, e.g. `1.0.0` → `1.1.0`):
    - `.claude-plugin/plugin.json` (`"version"`)
    - `.claude-plugin/marketplace.json` (`plugins` entry for `"ai-sdlc"` → `"version"`)
    - `.antigravity-plugin/plugin.json` (`"version"`)
+   - `.codex-plugin/plugin.json` (`"version"`)
    - `package.json` (`"version"`)
 
 2. **Update the `lifecycle-rules.md` stamp**:
@@ -96,14 +97,15 @@ Because users will need an updated `ai-sdlc` release to pick up the new pin, con
   claude plugin update superpowers@ai-sdlc
   ```
 
-- **OpenCode and Antigravity:**
+- **OpenCode, Antigravity, and Codex:**
   Pull the latest `Ai-SDLC` repo (`git checkout main && git pull` or download the release) and re-run `install.sh`:
   ```bash
   bash scripts/install.sh opencode
   bash scripts/install.sh antigravity
+  bash scripts/install.sh codex
   # or: bash scripts/install.sh all
   ```
-  `install.sh` removes the older `ai-sdlc` / `obra/superpowers` ref in OpenCode and replaces the `$HOME/.ai-sdlc/vendor/` clone and `agy` plugin install for Antigravity.
+  `install.sh` removes the older `ai-sdlc` / `obra/superpowers` ref in OpenCode and replaces the `$HOME/.ai-sdlc/vendor/` clone and `agy` plugin install for Antigravity. For Codex upgrades, run `codex plugin marketplace upgrade ai-sdlc && codex plugin add ai-sdlc@ai-sdlc && codex plugin add superpowers@ai-sdlc`.
 
 ### Upgrade each project repository
 

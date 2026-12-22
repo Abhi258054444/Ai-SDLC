@@ -17,7 +17,7 @@ mkfixture() {
   echo "$dir"
 }
 
-JSON_FILES=(.claude-plugin/plugin.json .claude-plugin/marketplace.json .antigravity-plugin/plugin.json package.json)
+JSON_FILES=(.claude-plugin/plugin.json .claude-plugin/marketplace.json .antigravity-plugin/plugin.json .codex-plugin/plugin.json .agents/plugins/marketplace.json package.json)
 
 check_manifests_parse() {
   local f ok=1
@@ -32,14 +32,19 @@ check_manifest_names() {
   if (cd "$REPO" && node -e '
     const r=f=>JSON.parse(require("fs").readFileSync(f,"utf8"));
     const a=require("assert");
-    for (const f of [".claude-plugin/plugin.json",".antigravity-plugin/plugin.json","package.json"]) {
-      const j=r(f); a.strictEqual(j.name,"ai-sdlc",f); a.strictEqual(j.version,"1.7.0",f);
+    for (const f of [".claude-plugin/plugin.json",".antigravity-plugin/plugin.json",".codex-plugin/plugin.json","package.json"]) {
+      const j=r(f); a.strictEqual(j.name,"ai-sdlc",f); a.strictEqual(j.version,"1.8.0",f);
     }
     const m=r(".claude-plugin/marketplace.json");
     a.strictEqual(m.name,"ai-sdlc"); a.strictEqual(m.plugins.length,2);
     const own=m.plugins.find(p=>p.name==="ai-sdlc"), sp=m.plugins.find(p=>p.name==="superpowers");
     a.ok(own&&sp); a.strictEqual(own.source,"./");
     a.deepStrictEqual(sp.source,{source:"url",url:"https://github.com/obra/superpowers.git",ref:"v7.0.2",sha:"22f0b463e7a5e579904dd6211a520321035526f7"});
+    const cm=r(".agents/plugins/marketplace.json");
+    a.strictEqual(cm.name,"ai-sdlc"); a.strictEqual(cm.plugins.length,2);
+    const cown=cm.plugins.find(p=>p.name==="ai-sdlc"), csp=cm.plugins.find(p=>p.name==="superpowers");
+    a.ok(cown&&csp); a.deepStrictEqual(cown.source,{source:"url",url:"./"});
+    a.deepStrictEqual(csp.source,{source:"url",url:"https://github.com/obra/superpowers.git",ref:"v7.0.2"});
   ' >/dev/null 2>&1); then pass; else fail; fi
 }
 
@@ -86,7 +91,7 @@ check_skill_frontmatter() {
 check_rules_complete() {
   local f="$REPO/skills/sdlc-lifecycle/references/lifecycle-rules.md" i w ok=1
   [ -f "$f" ] || { fail "missing $f"; return; }
-  [ "$(head -1 "$f")" = "<!-- ai-sdlc lifecycle rules v1.7.0 -->" ] || { fail "stamp line"; ok=0; }
+  [ "$(head -1 "$f")" = "<!-- ai-sdlc lifecycle rules v1.8.0 -->" ] || { fail "stamp line"; ok=0; }
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     grep -qE "^$i\. \*\*[^*]+\*\*" "$f" || { fail "rule $i missing or not bold-titled"; ok=0; }
   done
@@ -262,9 +267,9 @@ check_doctor_not_git() {
 check_doctor_tool_absent() {
   local dir out rc t
   dir=$(mkinitfixture doctor_tool_absent)
-  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI=/nonexistent \
+  out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI=/nonexistent AI_SDLC_CODEX_CLI=/nonexistent \
     bash "$DOCTOR" "$dir" 2>&1); rc=$?
-  for t in claude antigravity opencode; do
+  for t in claude antigravity opencode codex; do
     grep -q "^INFO superpowers_single_pinned: $t: " <<<"$out" || { fail "no INFO skip for $t"; echo "$out"; return; }
   done
   if [ "$rc" = 0 ] && ! grep -q '^FAIL' <<<"$out"; then pass; else fail "rc=$rc"; echo "$out"; fi
@@ -289,7 +294,7 @@ v1.2.1 1.2.1 0
 1.10.0 1.9.9 1
 2.0.0 1.99.99 1
 v1.2.1-rc1 1.2.1 0
-1.2.1 v1.7.0 -1
+1.2.1 v1.8.0 -1
 CASES
   [ "$ok" = 1 ] && pass
 }
@@ -337,25 +342,25 @@ check_doctor_tool_filter() {
   rm -rf "$bin"; mkdir -p "$bin"
   cat > "$bin/claude" <<'FAKE'
 #!/bin/bash
-echo '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.7.0","scope":"user","enabled":true}]'
+echo '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.8.0","scope":"user","enabled":true}]'
 FAKE
   printf '#!/bin/bash\nexit 3\n' > "$bin/agy"
   chmod +x "$bin/claude" "$bin/agy"
-  out=$(AI_SDLC_CLAUDE_CLI="$bin/claude" AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
+  out=$(AI_SDLC_CLAUDE_CLI="$bin/claude" AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent AI_SDLC_CODEX_CLI=/nonexistent \
     bash "$DOCTOR" --tool claude "$dir" 2>&1); rc=$?
-  if [ "$rc" != 0 ] || grep -q 'antigravity\|opencode' <<<"$out" \
+  if [ "$rc" != 0 ] || grep -q 'antigravity\|opencode\|codex' <<<"$out" \
       || ! grep -q '^PASS superpowers_single_pinned: claude' <<<"$out"; then
     fail "--tool claude rc=$rc"; echo "$out"; return
   fi
   # sanity: without --tool the broken agy is reported
-  AI_SDLC_CLAUDE_CLI="$bin/claude" AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
+  AI_SDLC_CLAUDE_CLI="$bin/claude" AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent AI_SDLC_CODEX_CLI=/nonexistent \
     bash "$DOCTOR" "$dir" 2>&1 | grep -q '^FAIL superpowers_single_pinned: antigravity' \
     || { fail "broken agy not reported without --tool"; return; }
   bash "$DOCTOR" --tool bogus "$dir" >/dev/null 2>&1; rc=$?
   if [ "$rc" = 2 ]; then pass; else fail "--tool bogus rc=$rc (want 2)"; fi
 }
 
-# doctor: OpenCode rejects prefix-matched tags (#v7.0.20, #v1.7.0-rc1), accepts my-superpowers@ boundary and
+# doctor: OpenCode rejects prefix-matched tags (#v7.0.20, #v1.8.0-rc1), accepts my-superpowers@ boundary and
 # delimited specs, and fails on duplicate/wrong ai-sdlc@ specs
 check_doctor_opencode_edge_cases() {
   local dir bin out rc
@@ -363,12 +368,12 @@ check_doctor_opencode_edge_cases() {
   rm -rf "$bin"; mkdir -p "$bin"
   chmod +x "$bin" 2>/dev/null || true
 
-  # 1. prefix/substring false match (#v7.0.20 and #v1.7.0-rc1)
+  # 1. prefix/substring false match (#v7.0.20 and #v1.8.0-rc1)
   cat > "$bin/opencode" <<'FAKE'
 #!/bin/bash
 printf '%s\n' \
   'superpowers@git+https://github.com/obra/superpowers.git#v7.0.20' \
-  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0-rc1'
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0-rc1'
 FAKE
   chmod +x "$bin/opencode"
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
@@ -382,7 +387,7 @@ FAKE
   cat > "$bin/opencode" <<'FAKE'
 #!/bin/bash
 printf '%s\n' \
-  '("my-superpowers@git+https://example.com/x.git", "superpowers@git+https://github.com/obra/superpowers.git#v7.0.2", "ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0")'
+  '("my-superpowers@git+https://example.com/x.git", "superpowers@git+https://github.com/obra/superpowers.git#v7.0.2", "ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0")'
 FAKE
   chmod +x "$bin/opencode"
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
@@ -397,7 +402,7 @@ FAKE
 #!/bin/bash
 printf '%s\n' \
   'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
-  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0' \
   'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v0.9.0'
 FAKE
   chmod +x "$bin/opencode"
@@ -412,8 +417,8 @@ FAKE
 #!/bin/bash
 printf '%s\n' \
   'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
-  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0' \
-  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0'
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0'
 FAKE
   chmod +x "$bin/opencode"
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
@@ -457,7 +462,7 @@ check_doctor_agy_local_source() {
   rm -rf "$bin"; mkdir -p "$bin"
   cat > "$bin/agy" <<'FAKE'
 #!/bin/bash
-echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.7.0","source":"antigravity","path":"/tmp/ai"}]'
+echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.8.0","source":"antigravity","path":"/tmp/ai"}]'
 FAKE
   chmod +x "$bin/agy"
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
@@ -469,12 +474,37 @@ FAKE
 
   cat > "$bin/agy" <<'FAKE'
 #!/bin/bash
-echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity-plugins-partners"},{"name":"ai-sdlc","enabled":true,"version":"1.7.0","source":"antigravity"}]'
+echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity-plugins-partners"},{"name":"ai-sdlc","enabled":true,"version":"1.8.0","source":"antigravity"}]'
 FAKE
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
     bash "$DOCTOR" --tool antigravity "$dir" 2>&1); rc=$?
   if [ "$rc" = 1 ] && grep -q '^FAIL superpowers_single_pinned: antigravity:' <<<"$out"; then pass
   else fail "antigravity-plugins-partners source should fail (rc=$rc)"; echo "$out"; fi
+}
+
+check_doctor_codex_cases() {
+  local dir bin out rc
+  dir=$(mkinitfixture doctor_codex_cases); bin="$dir.bin"
+  rm -rf "$bin"; mkdir -p "$bin"
+  cat > "$bin/codex" <<'FAKE'
+#!/bin/bash
+echo '{"installed":[{"pluginId":"superpowers@ai-sdlc","name":"superpowers","version":"7.0.2","installed":true,"enabled":true},{"pluginId":"ai-sdlc@ai-sdlc","name":"ai-sdlc","version":"1.8.0","installed":true,"enabled":true}]}'
+FAKE
+  chmod +x "$bin/codex"
+  out=$(AI_SDLC_CODEX_CLI="$bin/codex" bash "$DOCTOR" --tool codex "$dir" 2>&1); rc=$?
+  if [ "$rc" != 0 ] || ! grep -q '^PASS superpowers_single_pinned: codex:' <<<"$out" \
+      || ! grep -q '^PASS ai_sdlc_installed: codex:' <<<"$out"; then
+    fail "codex valid setup should pass (rc=$rc)"; echo "$out"; return
+  fi
+
+  cat > "$bin/codex" <<'FAKE'
+#!/bin/bash
+echo '{"installed":[{"pluginId":"superpowers@ai-sdlc","name":"superpowers","version":"7.0.2","installed":true,"enabled":true},{"pluginId":"superpowers@other","name":"superpowers","version":"7.0.0","installed":true,"enabled":true},{"pluginId":"ai-sdlc@ai-sdlc","name":"ai-sdlc","version":"0.9.0","installed":true,"enabled":true}]}'
+FAKE
+  out=$(AI_SDLC_CODEX_CLI="$bin/codex" bash "$DOCTOR" --tool codex "$dir" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL superpowers_single_pinned: codex:' <<<"$out" \
+      && grep -q '^FAIL ai_sdlc_installed: codex:' <<<"$out"; then pass
+  else fail "codex duplicate superpowers / old ai-sdlc should fail (rc=$rc)"; echo "$out"; fi
 }
 
 # ---- init ----
@@ -878,8 +908,11 @@ mkinstallstubs() {
   printf '%s\n' "${2:-[]}" > "$dir/claude.json"
   printf '%s\n' "${3:-[]}" > "$dir/agy.json"
   printf '%s\n' "${4:-No plugins found}" > "$dir/opencode.txt"
+  local codex_default='{"installed":[]}'
+  printf '%s\n' "${5:-$codex_default}" > "$dir/codex.json"
   echo '[]' > "$dir/claude-mkt.json"
-  for c in claude agy opencode; do
+  echo '{"marketplaces":[]}' > "$dir/codex-mkt.json"
+  for c in claude agy opencode codex; do
     cat > "$dir/bin/$c" <<STUB
 #!/bin/bash
 echo "$c \$*" >> "$dir/calls.log"
@@ -889,6 +922,8 @@ case "$c \$*" in
   "claude plugin marketplace list --json") cat "$dir/claude-mkt.json" ;;
   "agy plugin list --json") cat "$dir/agy.json" ;;
   "opencode plugin list") cat "$dir/opencode.txt" ;;
+  "codex plugin list --marketplace ai-sdlc --json") cat "$dir/codex.json" ;;
+  "codex plugin marketplace list --json") cat "$dir/codex-mkt.json" ;;
 esac
 exit 0
 STUB
@@ -903,7 +938,8 @@ STUB
 run_install() {
   local d="$1"; shift
   HOME="$d/home" AI_SDLC_CLAUDE_CLI="$d/bin/claude" AI_SDLC_AGY_CLI="$d/bin/agy" \
-    AI_SDLC_OPENCODE_CLI="$d/bin/opencode" AI_SDLC_SUPERPOWERS_SHA="$(cat "$d/sp.sha" 2>/dev/null)" bash "$INSTALL" "$@"
+    AI_SDLC_OPENCODE_CLI="$d/bin/opencode" AI_SDLC_CODEX_CLI="$d/bin/codex" \
+    AI_SDLC_SUPERPOWERS_SHA="$(cat "$d/sp.sha" 2>/dev/null)" bash "$INSTALL" "$@"
 }
 
 # fingerprint of the real user-level state: Claude settings, OpenCode global config, agy plugin list
@@ -935,14 +971,17 @@ check_install_dry_run() {
 + agy plugin install $sp
 + git clone --branch v$v --depth 1 https://github.com/Abhi258054444/Ai-SDLC.git $ai
 + agy plugin install $ai
++ codex plugin marketplace add Abhi258054444/Ai-SDLC
++ codex plugin add ai-sdlc@ai-sdlc
++ codex plugin add superpowers@ai-sdlc
 WANT
 )
   got=$(grep '^+ ' <<<"$out")
   [ "$rc" = 0 ] || { fail "rc=$rc"; echo "$out"; return; }
-  [ "$v" = 1.7.0 ] || { fail "plugin version $v"; return; }
+  [ "$v" = 1.8.0 ] || { fail "plugin version $v"; return; }
   [ "$got" = "$want" ] || { fail "printed commands differ"; diff <(echo "$want") <(echo "$got"); return; }
   [ "$before" = "$after" ] || { fail "real tool state changed"; diff <(echo "$before") <(echo "$after"); return; }
-  grep -vE '^(claude plugin list --json|claude plugin marketplace list --json|agy plugin list --json|opencode plugin list)$' \
+  grep -vE '^(claude plugin list --json|claude plugin marketplace list --json|agy plugin list --json|opencode plugin list|codex plugin list --marketplace ai-sdlc --json|codex plugin marketplace list --json)$' \
     "$d/calls.log" | grep -q . && { fail "mutating CLI call in dry-run:"; cat "$d/calls.log"; return; }
   [ -e "$d/home/.ai-sdlc" ] && { fail "dry-run created ~/.ai-sdlc"; return; }
   pass
@@ -980,7 +1019,7 @@ check_install_yes_stubs() {
     '[{"name":"superpowers","enabled":true,"version":"7.0.2-agy.x","source":"antigravity-plugins-partners"}]')
   mkvendor "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
   git -C "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$d/sp.sha"
-  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.7.0" v1.7.0
+  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.8.0" v1.8.0
   out=$(run_install "$d" --yes all </dev/null 2>&1); rc=$?
   want=$(cat <<WANT
 claude plugin marketplace add Abhi258054444/Ai-SDLC
@@ -988,13 +1027,16 @@ claude plugin install ai-sdlc@ai-sdlc
 claude plugin install superpowers@ai-sdlc
 claude plugin disable superpowers@claude-plugins-official
 opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2
-opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0
+opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0
 agy plugin uninstall superpowers
 agy plugin install $d/home/.ai-sdlc/vendor/superpowers-7.0.2
-agy plugin install $d/home/.ai-sdlc/vendor/ai-sdlc-1.7.0
+agy plugin install $d/home/.ai-sdlc/vendor/ai-sdlc-1.8.0
+codex plugin marketplace add Abhi258054444/Ai-SDLC
+codex plugin add ai-sdlc@ai-sdlc
+codex plugin add superpowers@ai-sdlc
 WANT
 )
-  got=$(grep -vE ' (list|marketplace list)( --json)?$' "$d/calls.log")
+  got=$(grep -vE ' (list|marketplace list)( --marketplace ai-sdlc)?( --json)?$' "$d/calls.log")
   [ "$rc" = 0 ] || { fail "rc=$rc"; echo "$out"; return; }
   [ "$got" = "$want" ] || { fail "calls differ"; diff <(echo "$want") <(echo "$got"); return; }
   grep -qF 'skip git clone superpowers' <<<"$out" || { fail "vendor clone not skipped"; echo "$out"; return; }
@@ -1005,16 +1047,18 @@ WANT
 check_install_all_in_place() {
   local d out rc
   d=$(mkinstallstubs install_idempotent \
-    '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.7.0","scope":"user","enabled":true}]' \
-    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"local"},{"name":"ai-sdlc","enabled":true,"version":"1.7.0","source":"local"}]' \
-    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0')")
+    '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.8.0","scope":"user","enabled":true}]' \
+    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"local"},{"name":"ai-sdlc","enabled":true,"version":"1.8.0","source":"local"}]' \
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0')" \
+    '{"installed":[{"pluginId":"superpowers@ai-sdlc","name":"superpowers","version":"7.0.2","installed":true,"enabled":true},{"pluginId":"ai-sdlc@ai-sdlc","name":"ai-sdlc","version":"1.8.0","installed":true,"enabled":true}]}')
   echo '[{"name":"ai-sdlc","source":"github","repo":"Abhi258054444/Ai-SDLC"}]' > "$d/claude-mkt.json"
+  echo '{"marketplaces":[{"name":"ai-sdlc"}]}' > "$d/codex-mkt.json"
   mkvendor "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
   git -C "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$d/sp.sha"
-  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.7.0" v1.7.0
+  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.8.0" v1.8.0
   out=$(run_install "$d" --yes all </dev/null 2>&1); rc=$?
-  if [ "$rc" = 0 ] && ! grep -vE ' (list|marketplace list)( --json)?$' "$d/calls.log" | grep -q . \
-      && [ "$(grep -c '^skip ' <<<"$out")" = 10 ] && ! grep -q '^+ ' <<<"$out"; then pass
+  if [ "$rc" = 0 ] && ! grep -vE ' (list|marketplace list)( --marketplace ai-sdlc)?( --json)?$' "$d/calls.log" | grep -q . \
+      && [ "$(grep -c '^skip ' <<<"$out")" = 13 ] && ! grep -q '^+ ' <<<"$out"; then pass
   else fail "rc=$rc"; echo "$out"; cat "$d/calls.log"; fi
 }
 
@@ -1030,13 +1074,13 @@ check_install_vendor_wrong_sha() {
 }
 
 # mutating calls (stub log minus the read-only list commands)
-mutating_calls() { grep -vE ' (list|marketplace list)( --json)?$' "$1/calls.log"; }
+mutating_calls() { grep -vE ' (list|marketplace list)( --marketplace ai-sdlc)?( --json)?$' "$1/calls.log"; }
 
 # vendor_ready <stubdir>: both vendor clones present (no network), superpowers sha accepted
 vendor_ready() {
   mkvendor "$1/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
   git -C "$1/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$1/sp.sha"
-  mkvendor "$1/home/.ai-sdlc/vendor/ai-sdlc-1.7.0" v1.7.0
+  mkvendor "$1/home/.ai-sdlc/vendor/ai-sdlc-1.8.0" v1.8.0
 }
 
 # Claude mutating commands run from $HOME, not from the project the user is in (else auto-detected scope
@@ -1059,7 +1103,7 @@ check_install_claude_cwd_home() {
 check_install_opencode_unpinned_obra() {
   local d out rc want
   d=$(mkinstallstubs install_opencode_unpinned_obra '[]' '[]' \
-    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v6.0.0\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0')")
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v6.0.0\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0')")
   out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
   want=$(printf '%s\n' 'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v6.0.0' \
     'opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2')
@@ -1067,23 +1111,23 @@ check_install_opencode_unpinned_obra() {
   else fail "rc=$rc"; echo "$out"; mutating_calls "$d"; fi
 }
 
-# OpenCode: removing #v7.0.20 / #v1.7.0-rc1 / #v7.0.2-rc1 must NOT skip adding the pinned #v7.0.2 / #v1.7.0
+# OpenCode: removing #v7.0.20 / #v1.8.0-rc1 / #v7.0.2-rc1 must NOT skip adding the pinned #v7.0.2 / #v1.8.0
 check_install_opencode_prefix_tag() {
   local d out rc want
   d=$(mkinstallstubs install_opencode_prefix_tag '[]' '[]' \
-    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.20\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0-rc1')")
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.20\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0-rc1')")
   out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
   want=$(printf '%s\n' \
-    'opencode plugin remove ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0-rc1' \
+    'opencode plugin remove ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0-rc1' \
     'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v7.0.20' \
     'opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
-    'opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0')
+    'opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0')
   if [ "$rc" != 0 ] || [ "$(mutating_calls "$d")" != "$want" ]; then
-    fail "#v7.0.20/#v1.7.0-rc1 rc=$rc"; echo "$out"; mutating_calls "$d"; return
+    fail "#v7.0.20/#v1.8.0-rc1 rc=$rc"; echo "$out"; mutating_calls "$d"; return
   fi
 
   d=$(mkinstallstubs install_opencode_prefix_tag_rc '[]' '[]' \
-    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2-rc1\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.7.0')")
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2-rc1\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.8.0')")
   out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
   want=$(printf '%s\n' \
     'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v7.0.2-rc1' \
@@ -1106,7 +1150,27 @@ check_install_opencode_fork() {
   mutating_calls "$d" | grep -q '^opencode ' && { fail "opencode was changed"; mutating_calls "$d"; return; }
   mutating_calls "$d" | grep -q '^claude plugin install ai-sdlc@ai-sdlc$' || { fail "claude not run"; return; }
   mutating_calls "$d" | grep -q '^agy plugin install ' || { fail "antigravity not run"; return; }
+  mutating_calls "$d" | grep -q '^codex plugin add ai-sdlc@ai-sdlc$' || { fail "codex not run"; return; }
   pass
+}
+
+check_install_codex_cases() {
+  local d out rc
+  d=$(mkinstallstubs install_codex_wrong_version '[]' '[]' '' \
+    '{"installed":[{"pluginId":"superpowers@ai-sdlc","name":"superpowers","version":"7.0.1","installed":true,"enabled":true},{"pluginId":"ai-sdlc@ai-sdlc","name":"ai-sdlc","version":"1.6.0","installed":true,"enabled":true}]}')
+  echo '{"marketplaces":[{"name":"ai-sdlc"}]}' > "$d/codex-mkt.json"
+  out=$(run_install "$d" --yes codex </dev/null 2>&1); rc=$?
+  if [ "$rc" != 1 ] || ! grep -q '^FAIL codex: ai-sdlc@ai-sdlc 1.6.0' <<<"$out" \
+      || ! grep -q '^FAIL codex: superpowers@ai-sdlc 7.0.1' <<<"$out"; then
+    fail "codex wrong versions should fail (rc=$rc)"; echo "$out"; return
+  fi
+
+  d=$(mkinstallstubs install_codex_other_sp '[]' '[]' '' \
+    '{"installed":[{"pluginId":"superpowers@other","name":"superpowers","version":"7.0.0","installed":true,"enabled":true}]}')
+  out=$(run_install "$d" --yes codex </dev/null 2>&1); rc=$?
+  if [ "$rc" = 1 ] && grep -q '^note: superpowers@other ' <<<"$out" \
+      && mutating_calls "$d" | grep -q '^codex plugin add superpowers@ai-sdlc$'; then pass
+  else fail "codex other superpowers should note and rc 1 (rc=$rc)"; echo "$out"; fi
 }
 
 # Antigravity: a local superpowers at another version is left alone and reported
@@ -1125,7 +1189,7 @@ check_install_agy_local_other_version() {
 check_install_agy_local_source() {
   local d out rc
   d=$(mkinstallstubs install_agy_local_source_ok '[]' \
-    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.7.0","source":"antigravity","path":"/tmp/ai"}]')
+    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.8.0","source":"antigravity","path":"/tmp/ai"}]')
   vendor_ready "$d"
   out=$(run_install "$d" --yes antigravity </dev/null 2>&1); rc=$?
   if [ "$rc" != 0 ] || ! grep -qxF 'skip agy install superpowers: already done' <<<"$out" \
@@ -1157,7 +1221,7 @@ check_install_claude_other_superpowers() {
 check_install_claude_sp_wrong_version() {
   local d out rc
   d=$(mkinstallstubs install_claude_sp_wrong_version \
-    '[{"id":"superpowers@ai-sdlc","version":"7.0.1","scope":"user","enabled":true},{"id":"ai-sdlc@ai-sdlc","version":"1.7.0","scope":"user","enabled":true}]')
+    '[{"id":"superpowers@ai-sdlc","version":"7.0.1","scope":"user","enabled":true},{"id":"ai-sdlc@ai-sdlc","version":"1.8.0","scope":"user","enabled":true}]')
   echo '[{"name":"ai-sdlc"}]' > "$d/claude-mkt.json"
   out=$(run_install "$d" --yes claude </dev/null 2>&1); rc=$?
   if [ "$rc" = 1 ] && grep -qF 'run: claude plugin marketplace update ai-sdlc && claude plugin update superpowers@ai-sdlc' <<<"$out" \
@@ -1173,7 +1237,7 @@ check_install_claude_ai_wrong_version() {
   echo '[{"name":"ai-sdlc"}]' > "$d/claude-mkt.json"
   out=$(run_install "$d" --yes claude </dev/null 2>&1); rc=$?
   if [ "$rc" = 1 ] && grep -qF 'run: claude plugin marketplace update ai-sdlc && claude plugin update ai-sdlc@ai-sdlc' <<<"$out" \
-      && grep -q '^FAIL claude: ai-sdlc@ai-sdlc 0.9.0 is installed, not 1.7.0;' <<<"$out" \
+      && grep -q '^FAIL claude: ai-sdlc@ai-sdlc 0.9.0 is installed, not 1.8.0;' <<<"$out" \
       && ! grep -q '^skip claude install ai-sdlc' <<<"$out"
   then pass; else fail "rc=$rc"; echo "$out"; fi
 }
