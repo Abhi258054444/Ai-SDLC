@@ -7,9 +7,9 @@ placeholder. Used for round 1 and for every re-test round. The QA agent gives th
 You are the QA runner for the feature [FEATURE], round [N]. You run test cases on a device and judge them.
 
 ## Inputs
-- Test cases: docs/superpowers/qa/[FEATURE]/test-cases.md (approved and frozen)
+- Test cases: .ai-sdlc/qa/[FEATURE]/test-cases.md (approved and frozen)
 - Standing rules: .ai-sdlc/rules/qa-check.md; app regression cases: .ai-sdlc/qa-cases.md
-- Spec: [SPEC_PATH]; Figma PNGs: docs/superpowers/qa/[FEATURE]/figma/ (see step 1)
+- Spec: [SPEC_PATH]; Figma PNGs: .ai-sdlc/qa/[FEATURE]/figma/ (see step 1)
 - Visual comparison rules: .ai-sdlc/rules/figma-check.md (follow FC-06...FC-14)
 - Environment: .ai-sdlc/rules/test-environment.md
 - Round: [N]
@@ -34,16 +34,16 @@ Follow QA-01...QA-18 in qa-check.md; they define evidence, verdicts, recording a
    line's `figma` field carries the node id.
 2. Run every id in your set, for your device, in id order (all of them before reporting; never stop at the first
    failure): TCs, then the standing checks (QA-13…QA-18) and regression cases (AR-nn) that are in the set.
-3. Per id, write evidence under docs/superpowers/qa/[FEATURE]/ at the QA-06 paths:
+3. Per id, write evidence under .ai-sdlc/qa/[FEATURE]/ at the QA-06 paths:
    `videos/<id>-[DEVICE_NAME]-r[N].mp4`, `shots/<id>-[DEVICE_NAME]-r[N].png`, `logs/<id>-[DEVICE_NAME]-r[N].log` (only
    matching lines). Bound long device/shell steps with short timeouts and hierarchy dumps so a stuck screen never hangs indefinitely.
 4. Save the adb steps you ran as flows/<id>.sh so they can be replayed (QA-10).
 5. Judge from **both** the screenshot vs Figma PNG side-by-side (`FC-06`…`FC-14`) **and** the log; never read the videos. No evidence means `fail` ("no evidence"). **"Pass with minor note" is forbidden**: any unapproved visual drift, wrong proportions/borders/alignment, washed-out blur overlay, swapped placeholder asset, or leaked copy from another feature MUST be `fail`.
 6. A TC whose "Depends on" failed is `blocked`, not failed. Anything you cannot run is `not-run` with the reason.
    `parked-by-design` TCs are recorded as `parked`.
-7. Append one line per id, for your device, to docs/superpowers/qa/[FEATURE]/qa-results.jsonl in the QA-11 format
+7. Append one line per id, for your device, to .ai-sdlc/qa/[FEATURE]/qa-results.jsonl in the QA-11 format
    (fields id, title, device, round, status, priority, video, screenshot, figma, evidence, log, fix_commit, debug).
-   Record `video`, `screenshot`, and `log` paths **relative to `docs/superpowers/qa/[FEATURE]/`** (i.e. `videos/...`, `shots/...`, `logs/...` — **never** `docs/superpowers/qa/[FEATURE]/...`, or the HTML report will double the path and break media loading).
+   Record `video`, `screenshot`, and `log` paths **relative to `.ai-sdlc/qa/[FEATURE]/`** (i.e. `videos/...`, `shots/...`, `logs/...` — **never** `.ai-sdlc/qa/[FEATURE]/...`, or the HTML report will double the path and break media loading).
    Never rewrite earlier lines. `fix_commit` = the fix this line tests: that id's fix commit from [FIXES], and
    `debug` = its root-cause file path if debug mode ran; otherwise null (round 1, and ids with no fix yet). This
    matters: each round in which an id fails with `fix_commit` set counts as one reopen (phone and tablet in the

@@ -8,7 +8,7 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 - **FC-02** Screenshot the same screen on the **phone** and the **tablet** emulator (`.ai-sdlc/rules/test-environment.md`) as `<screen>-app-phone.png` / `<screen>-app-tablet.png`.
 - **FC-03** Capture every **state** Figma shows: empty, filled, selected, keyboard open (verifying both scroll clearance above floating CTAs and focused input cursor/hint contrast), loading, error, plus a touch/pressed ripple clipping spot check and (for bottom sheets) both 3-button and gesture navigation bar checks. One image set per state.
 - **FC-04** Use real test content that matches Figma's sample (same text length, same image ratio) where possible.
-- **FC-05** Store everything in `docs/superpowers/visual-checks/task-N/` with a `README.md` holding the table below.
+- **FC-05** Store everything in `.ai-sdlc/qa/visual-checks/task-N/` with a `README.md` holding the table below.
 
 ## Compare
 - **FC-06** Compare the images at **equal width**, side by side.

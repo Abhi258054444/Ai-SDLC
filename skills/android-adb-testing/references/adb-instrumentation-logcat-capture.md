@@ -30,7 +30,7 @@ sys.exit(p.returncode)
   -e class "com.ui.feature.FeatureFlowInstrumentationTest" \
   "$PKG.test/androidx.test.runner.AndroidJUnitRunner")"; then
   echo "FAIL: instrumentation timed out or failed — capturing screen & TestRunner log" >&2
-  adb -s "$SERIAL" exec-out screencap -p > .superpowers/sdd/<plan>/screenshots/instrument-hang.png
+  adb -s "$SERIAL" exec-out screencap -p > .ai-sdlc/runs/<run>/screenshots/instrument-hang.png
   adb -s "$SERIAL" logcat -d -b main,crash -v threadtime "TestRunner:D" "AndroidRuntime:E" "*:S" | tail -n 40
   exit 1
 fi
@@ -68,14 +68,14 @@ Useful flags: `-e size small|medium|large`, `-e numShards 4 -e shardIndex 0`, `-
    # Focus on specific diagnostic tag + errors/crashes; silence chatty system tags (*:S)
    adb -s "$SERIAL" logcat -d -b main,system,crash -v threadtime,year,UTC \
      "ActualClassName:D" "ObLogger:D" "AndroidRuntime:E" "DEBUG:F" "*:S" \
-     > .superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log
+     > .ai-sdlc/runs/<run>/logs/<BUG_ID>-R{n}.log
    ```
 3. **Filter strictly by app PID** (captures ALL app classes including Volley/Glide/ObLogger without OS spam):
    ```bash
    PID="$(adb -s "$SERIAL" shell pidof -s "$PKG" || true)"
    if [ -n "$PID" ]; then
      adb -s "$SERIAL" logcat -d --pid="$PID" -b main,crash -v threadtime,year,UTC \
-       > .superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log
+       > .ai-sdlc/runs/<run>/logs/<BUG_ID>-R{n}.log
    fi
    ```
 4. **Tail / JSON options**: `-t 500` (last 500 lines non-blocking), `-T '12-01 14:30:00.000'` (since timestamp), `-v json` (Android 11+ structured output), `-b crash` (dedicated crash ring even if `main` rotated).
@@ -90,7 +90,7 @@ Useful flags: `-e size small|medium|large`, `-e numShards 4 -e shardIndex 0`, `-
 - `adb exec-out screencap` (without `-p`) dumps raw uncompressed RGBA bytes!
 - **Always use**:
   ```bash
-  adb -s "$SERIAL" exec-out screencap -p > .superpowers/sdd/<plan>/screenshots/qa-R{n}-screen.png
+  adb -s "$SERIAL" exec-out screencap -p > .ai-sdlc/runs/<run>/screenshots/qa-R{n}-screen.png
   ```
 
 ### Screen Recording (180s Hardware Limit + Graceful Interrupt)
@@ -102,7 +102,7 @@ Useful flags: `-e size small|medium|large`, `-e numShards 4 -e shardIndex 0`, `-
   # ... drive user flow ...
   adb -s "$SERIAL" shell pkill -INT screenrecord || true
   wait "$REC_PID" || true
-  adb -s "$SERIAL" pull /data/local/tmp/qa_flow.mp4 .superpowers/sdd/<plan>/logs/
+  adb -s "$SERIAL" pull /data/local/tmp/qa_flow.mp4 .ai-sdlc/runs/<run>/logs/
   adb -s "$SERIAL" shell rm -f /data/local/tmp/qa_flow.mp4
   ```
 

@@ -56,17 +56,17 @@ Use `android-cli` (`android run`, `android layout --pretty`, `android screen cap
    ```bash
    APP_PID="$(adb -s <serial> shell pidof -s <pkg>)"
    adb -s <serial> logcat -d --pid="$APP_PID" -b main,crash -v threadtime,year,UTC \
-     | tee .superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log
+     | tee .ai-sdlc/runs/<run>/logs/<BUG_ID>-R{n}.log
    # Or filter by specific tags (quotes wrap filter args safely):
    adb -s <serial> logcat -d -b main,crash -v threadtime "ObLogger:D" "AndroidRuntime:E" "*:S" \
-     > .superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log
+     > .ai-sdlc/runs/<run>/logs/<BUG_ID>-R{n}.log
    ```
-4. Read `.superpowers/sdd/<plan>/logs/<BUG_ID>-R{n}.log` to confirm exact root cause empirically, apply fix, replay exact steps, verify fix in fresh logs, and strip temporary diagnostic log lines (keep permanent `ObLogger.e` checks).
-5. An issue reopened twice runs in the lifecycle's debug mode (`skills/sdlc-lifecycle/references/debug-mode-prompt.md`), which uses this workflow with `[SDLC_DIAG]` logs; its logs go to `docs/superpowers/qa/<feature>/logs/`.
+4. Read `.ai-sdlc/runs/<run>/logs/<BUG_ID>-R{n}.log` to confirm exact root cause empirically, apply fix, replay exact steps, verify fix in fresh logs, and strip temporary diagnostic log lines (keep permanent `ObLogger.e` checks).
+5. An issue reopened twice runs in the lifecycle's debug mode (`skills/sdlc-lifecycle/references/debug-mode-prompt.md`), which uses this workflow with `[SDLC_DIAG]` logs; its logs go to `.ai-sdlc/qa/<feature>/logs/`.
 
 ### 2. Device Runs for the Visual Check
 1. **Use Virtual Emulators & Always Pass `--serial`:** Run on the phone and tablet emulators listed in `.ai-sdlc/rules/test-environment.md` (`"$ADB" devices -l`); always pass `--serial <serial>` to `agent-device` and `adb -s <serial>` (never naked `adb` when multiple emulators are running).
-2. **Screenshots for the visual check:** `adb -s <serial> exec-out screencap -p > docs/superpowers/visual-checks/task-N/<screen>-app-<phone|tablet>.png` on each device, then compare as `.ai-sdlc/rules/figma-check.md` says.
+2. **Screenshots for the visual check:** `adb -s <serial> exec-out screencap -p > .ai-sdlc/qa/visual-checks/task-N/<screen>-app-<phone|tablet>.png` on each device, then compare as `.ai-sdlc/rules/figma-check.md` says.
 3. **Hermetic setup & instrumentation safety:** Disable animation scales during automated runs (restore via `trap`), reset clean installs via `pm clear <pkg>` (use `am force-stop` alone for process-death checks), parse `am instrument -w -r` stdout for `INSTRUMENTATION_STATUS_CODE: -[12]$`, and use `adb -s <serial> exec-out screencap -p > out.png` for binary-clean PNGs.
 
 ### 3. Live Edge-State Probing (Offline / Dark Mode / Locale / Display)
@@ -90,7 +90,7 @@ Use `android-cli` (`android run`, `android layout --pretty`, `android screen cap
 
 ## Verification Checklist
 - [ ] Target serial `-s <serial>` (Phone + Tablet separately) verified via `adb devices -l` with state `device`.
-- [ ] All captured logs saved under `.superpowers/sdd/<plan>/logs/` and screenshots under `.superpowers/sdd/<plan>/screenshots/`.
-- [ ] QA evidence for lifecycle QA runs is saved at the QA-06 paths: `docs/superpowers/qa/<feature>/videos|shots|logs/<id>-<device>-r<N>.*`.
+- [ ] All captured logs saved under `.ai-sdlc/runs/<run>/logs/` and screenshots under `.ai-sdlc/runs/<run>/screenshots/`.
+- [ ] QA evidence for lifecycle QA runs is saved at the QA-06 paths: `.ai-sdlc/qa/<feature>/videos|shots|logs/<id>-<device>-r<N>.*`.
 - [ ] Non-zero test failure detection verified for any `am instrument -w -r` command.
 - [ ] Device display (`wm`), animation scales, dark mode, and connectivity settings restored after test run.

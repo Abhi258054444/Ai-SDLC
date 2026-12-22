@@ -8,7 +8,7 @@ Plugin-managed: change it in the Ai-SDLC repo (`sdlc-lifecycle learn`); `init --
 - **FC-02** Screenshot the same screen on **each device or viewport** `.ai-sdlc/rules/test-environment.md` names (TE-05, e.g. phone and tablet, or mobile and desktop width) as `<screen>-app-<device>.png`.
 - **FC-03** Capture every **state** Figma shows: empty, filled, selected, keyboard open (verifying both scroll clearance above floating CTAs and focused input cursor/hint contrast), loading, error, plus a pressed/ripple shape-clipping check and bottom-sheet system navigation bar check. One image set per state.
 - **FC-04** Use real test content that matches Figma's sample (same text length, same image ratio) where possible.
-- **FC-05** Store everything in `docs/superpowers/visual-checks/task-N/` with a `README.md` holding the table below.
+- **FC-05** Store everything in `.ai-sdlc/qa/visual-checks/task-N/` with a `README.md` holding the table below.
 
 ## Compare
 - **FC-06** Compare the images at **equal width**, side by side.

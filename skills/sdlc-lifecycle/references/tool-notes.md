@@ -61,7 +61,7 @@ Superpowers 7.0.2 maps its actions per tool; use its mapping rather than a copy 
   Codex App worktree where branch/push is blocked, commit locally and note it for handoff. Details: superpowers
   `skills/using-superpowers/references/codex-tools.md`.
 
-The ledger (`<project>/.superpowers/sdd/<plan>/progress.md`) is a plain file in the project in every tool; it, not
+The ledger (`<project>/.ai-sdlc/runs/<run>/progress.md`) is a plain file in the project in every tool; it, not
 the tool's todo list, is what `resume` reads.
 
 ## Device driving for QA

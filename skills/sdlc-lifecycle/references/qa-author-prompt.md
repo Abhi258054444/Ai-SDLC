@@ -18,7 +18,7 @@ You must never read or be given the plan's code, the repository's changed files,
 report. TCs come from the spec and the designs, so they test the promise, not the implementation.
 
 ## Output
-Write docs/superpowers/qa/[FEATURE]/test-cases.md. One block per TC, exactly this layout:
+Write .ai-sdlc/qa/[FEATURE]/test-cases.md. One block per TC, exactly this layout:
 
 ### TC-07 — <title>          P1 · device · phone+tablet
 Source: <spec section and behaviour name>; Figma <node id>
@@ -35,7 +35,7 @@ Fields: id, title, priority (P1 must pass, P2 should pass), kind (device | log |
 Source, Depends on, Steps, Expect (screen), Expect (log/request).
 
 ## Rules
-- Independent full-Figma coverage: first export the full Figma board/flow group as `docs/superpowers/qa/[FEATURE]/figma/board-overview.png` and walk every section heading, arrow branch, empty state, populated state, post-clear/reset state, modal/action sheet, and error state. Every Testable behaviour and every Figma frame/state must be covered by at least one TC. Any Figma section or state missing from the spec/frame map must be reported in `gaps:` and still covered by TCs. End the file with a coverage table (behaviour or frame -> TC ids).
+- Independent full-Figma coverage: first export the full Figma board/flow group as `.ai-sdlc/qa/[FEATURE]/figma/board-overview.png` and walk every section heading, arrow branch, empty state, populated state, post-clear/reset state, modal/action sheet, and error state. Every Testable behaviour and every Figma frame/state must be covered by at least one TC. Any Figma section or state missing from the spec/frame map must be reported in `gaps:` and still covered by TCs. End the file with a coverage table (behaviour or frame -> TC ids).
 - Deep coverage for saved-result hubs and reset/clear flows: never compress a saved-results hub or clear flow into a single coarse TC. Write distinct granular TCs for: (1) hub empty state (Figma illustration, copy, CTA), (2) warm-session hub persistence & auto-routing (visit hub empty → generate/create → return via in-app nav in the same process without restarting), (3) populated hub grid + per-item action menu (preview, export/download, share, delete, report), (4) picker isolation where outputs must be excluded from source pickers, and (5) post-clear/reset empty state + every quick-action suggestion (verifying tool-specific copy with zero leaked strings from other features).
 - A feature with no screens gets `log` TCs only (requests, stored files, log lines).
 - `parked-by-design` TCs name who tests them (for example "live AI result quality: the user") and why QA cannot.
@@ -43,7 +43,7 @@ Source, Depends on, Steps, Expect (screen), Expect (log/request).
   filtered log; no "looks right" wording.
 - Use the rule ids of qa-check.md for standing checks instead of restating them.
 - Figma images: for every TC that cites a Figma frame, export that frame as a PNG to
-  docs/superpowers/qa/[FEATURE]/figma/<node id with every ":" replaced by "-">.png (node 100:1 ->
+  .ai-sdlc/qa/[FEATURE]/figma/<node id with every ":" replaced by "-">.png (node 100:1 ->
   figma/100-1.png), unless the file already exists. The node id stays in the TC text and later in the result
   line's `figma` field.
 - Approved TCs are frozen after gate 2; later agents never edit or drop them.
@@ -64,7 +64,7 @@ You add exactly one test case for it; you never write or change code.
 
 ## Inputs (read these, and only these)
 - The issue: [ESC_ID] in .ai-sdlc/qa-log.md, its text and the user's screenshots or video: [ISSUE_TEXT_AND_MEDIA]
-- The existing test cases: docs/superpowers/qa/[FEATURE]/test-cases.md
+- The existing test cases: .ai-sdlc/qa/[FEATURE]/test-cases.md
 
 ## Output
 Add exactly one block after the last TC block of test-cases.md (above the coverage table; add its row to that

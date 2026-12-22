@@ -55,9 +55,10 @@ For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` 
 
 3. **Start the tracked run & open the dashboard.** Run `ai-sdlc start full-feature --name <short-topic> --feature <short-topic>`
    (or `node <plugin>/scripts/workflow.mjs start full-feature --name <short-topic> --feature <short-topic>` if `ai-sdlc`
-   is not on `PATH`). This creates `.ai-sdlc/runs/<short-topic>/events.jsonl` and automatically launches and opens the
-   live dashboard unless `--no-dashboard` is passed. Then drive the run strictly via `ai-sdlc next --run <short-topic>`
-   and `ai-sdlc done <step-id> --run <short-topic> --summary "..."`.
+   is not on `PATH`). Do **not** pass `--no-dashboard` unless the user explicitly asks. This creates
+   `.ai-sdlc/runs/<short-topic>/events.jsonl` and automatically launches and opens the live dashboard. Then drive
+   the run strictly via `ai-sdlc next --run <short-topic>` and `ai-sdlc done <step-id> --run <short-topic> --summary "..."`
+   (never skip `done` or only check `status`). All artifacts live inside `.ai-sdlc/` (`specs/`, `plans/`, `qa/`, `runs/`).
 4. **Clean project check** (rule 12). Run `git status --porcelain --untracked-files=no`. If it prints anything, show
    the list (and, for information only, the untracked files) and ask the user to choose; never stash, discard or
    mix silently:
@@ -69,23 +70,23 @@ For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` 
 5. **Branch** (rule 11). Record the current branch as the base in the design doc and, later, in the ledger. Then
    `git switch -c feature/<short-topic>`. Work in this folder (no worktree unless chosen in step 4).
 6. **Run the lifecycle** under `.ai-sdlc/lifecycle-rules.md`, in order:
-   1. superpowers:brainstorming (gate 1: the user approves the design doc). With a Figma link, use the **`figma-bridge` MCP**
-      (`get_design_context`, `save_screenshots`, `get_selection`, etc.) to export a full-board overview PNG and map every
+   1. superpowers:brainstorming (gate 1: the user approves the design doc at `.ai-sdlc/specs/<feature>-design.md`). With a Figma link, use the **`figma-bridge` MCP**
+      (`get_design_context`, `save_screenshots`, `get_selection`, etc.) to export a full-board overview PNG to `.ai-sdlc/qa/<feature>/figma/board-overview.png` and map every
       section/frame to a screen (rule 4). Never suggest or fall back to a different Figma connector; if `figma-bridge` tools
       are missing, tell the user to run `scripts/install.sh` for this tool and restart it. Phrase every question in plain
-      product/UI words. The design adds the Testable behaviours section (rule 13).
-   2. superpowers:writing-plans, then the QA-author dispatch (rule 13); gate 2: the user approves the plan and the
+      product/UI words. The design adds the Testable behaviours section (rule 13). After Gate 1 approval, run `ai-sdlc done design --run <short-topic> --summary "..."`.
+   2. superpowers:writing-plans (saving to `.ai-sdlc/plans/<feature>.md`), then the QA-author dispatch (rule 13, saving to `.ai-sdlc/qa/<feature>/test-cases.md`); gate 2: the user approves the plan and the
       test cases together. Every UI task gets a visual-check step (rule 5). Execution method: subagent-driven,
-      unless the user chose otherwise.
+      unless the user chose otherwise. After Gate 2 approval, run `ai-sdlc done plan-and-tests --run <short-topic> --summary "..."`.
    3. superpowers:subagent-driven-development: no questions from here (rules 1–3, 6, 7). After its final review:
       the QA stage and fix loop (rules 13–14), then the report (`bash <plugin>/scripts/qa-report.sh
-      docs/superpowers/qa/<feature>`).
+      .ai-sdlc/qa/<feature>`).
    4. superpowers:finishing-a-development-branch: the ending in rule 8.
 
 ## resume
 
 1. Run the start checks.
-2. Find the unfinished ledgers: `<project>/.superpowers/sdd/*/progress.md` whose plan still has a task, the final
+2. Find the unfinished ledgers: `<project>/.ai-sdlc/runs/*/progress.md` whose plan still has a task, the final
    review, QA or finishing without a `complete` line; a ledger is unfinished while it lacks `QA: complete`.
    `fix` ledgers (`*-fix-*/progress.md`, one per fix run) without `QA: complete` are resumed in `fix` mode. Take
    the newest; if more than one is unfinished, ask which.
@@ -106,9 +107,9 @@ re-record `START`.
 
 1. **Start checks** as above, but rule 12's clean-project check is skipped except for the user's own unstaged or
    unrelated edits, which are not the staged feature (rule 15). Find the feature the issue belongs to (its spec,
-   plan and `docs/superpowers/qa/<feature>/`); if more than one could match, ask which. Context also includes
+   plan and `.ai-sdlc/qa/<feature>/`); if more than one could match, ask which. Context also includes
    `backup/<branch>-<sha>`. The plan workspace is gone, so each fix run keeps its own ledger at
-   `.superpowers/sdd/<feature>-fix-<ESC-nn>/progress.md`, where `ESC-nn` is the next free id in
+   `.ai-sdlc/runs/<feature>-fix-<ESC-nn>/progress.md`, where `ESC-nn` is the next free id in
    `.ai-sdlc/qa-log.md` (reserved now, written in step 3).
 2. **Git start** (rule 15), before any fix: record `START = HEAD` and write `START: <sha>` into the fix ledger;
    then, if the feature is in the rule-8 state (staged), commit it as a snapshot. Write `snapshot: yes|no`.
@@ -125,13 +126,13 @@ re-record `START`.
    `qa-results.jsonl`; a user's "still same issue" is written as a `fail` line (`fix_commit` = the latest fix
    commit for that id) before the next fix, so the count is right; at 2 reopens → debug mode. The `Reopened:`
    field of the `ESC-nn` entry mirrors that count.
-6. **Report.** After every round regenerate it: `bash <plugin>/scripts/qa-report.sh docs/superpowers/qa/<feature>`.
+6. **Report.** After every round regenerate it: `bash <plugin>/scripts/qa-report.sh .ai-sdlc/qa/<feature>`.
 7. **Git end** (rule 15): never reset below `START`; create the `backup/…` branch if missing (so a resumed run can
    repeat this step), `git reset --soft START`,
-   unstage `docs/superpowers/`; no push.
+   unstage `.ai-sdlc/`; no push.
 8. **Close.** Write `QA: complete (P pass, B blocked, K parked; rounds used R)` to the fix ledger. The final
    message lists the `ESC-nn` id, the `TC-Ann` added, the rounds used, the debug-mode root cause (if any), the
-   parked items, the blocked TCs and the path of `docs/superpowers/qa/<feature>/qa-report.html`.
+   parked items, the blocked TCs and the path of `.ai-sdlc/qa/<feature>/qa-report.html`.
 
 ## init
 
