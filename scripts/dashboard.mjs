@@ -1658,30 +1658,6 @@ function renderDashboardHtml() {
     render();
   }
 
-  async function submitDecision(runName, stepId, decision) {
-    if (!decision || !String(decision).trim()) return;
-    const sendCb = document.getElementById('sendToTermCb');
-    const sendToTerminal = sendCb ? sendCb.checked : true;
-    const res = await fetch('/api/decide', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        run: runName,
-        stepId,
-        decision: String(decision).trim(),
-        sendToTerminal,
-        terminalId: activeTermId,
-      }),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (out.sentToTerminal) {
-      showToast('Sent "' + decision + '" to terminal (' + (out.terminalLabel || 'active') + ')');
-    } else {
-      showToast('Recorded "' + decision + '" in run log');
-    }
-    await refresh();
-  }
-
   function renderSidebar() {
     if (!state) return;
     document.getElementById('runCount').textContent = state.runs.length;
@@ -1900,8 +1876,8 @@ function renderDashboardHtml() {
 
       if (run.waiting) {
         const opts = (run.waiting.options && run.waiting.options.length > 0) ? run.waiting.options : ['Approve', 'Request changes'];
-        const optBtns = opts.map((opt, idx) =>
-          '<button type="button" class="btn ' + (idx === 0 ? 'warn' : '') + '" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', \\'' + esc(opt) + '\\')">' + esc(opt) + '</button>'
+        const optChips = opts.map((opt) =>
+          '<span class="tag wait">' + esc(opt) + '</span>'
         ).join('');
         const artLink = run.waiting.artifact
           ? '<button type="button" class="btn" onclick="viewArtifact(\\'' + esc(run.waiting.artifact) + '\\')">Review ' + esc(run.waiting.artifact) + '</button>'
@@ -1911,12 +1887,11 @@ function renderDashboardHtml() {
           '<div class="decision-head"><span class="decision-title">Action Required — ' + esc(run.waiting.title) + ' (' + esc(run.waiting.stepId) + ')</span>' + artLink + '</div>' +
           '<div class="decision-q">' + esc(run.waiting.question) + '</div>' +
           '<div class="decision-actions">' +
-            optBtns +
-            '<input id="customDecisionInput" class="decision-input" type="text" placeholder="Or type custom feedback / answer…" onkeydown="if(event.key===\\'Enter\\') submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', this.value)" />' +
-            '<button type="button" class="btn primary" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', document.getElementById(\\'customDecisionInput\\').value)">Send</button>' +
+            '<span style="font-size:11.5px;color:var(--text-2);margin-right:2px;">Options:</span>' +
+            optChips +
           '</div>' +
           '<div class="decision-meta">' +
-            '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="sendToTermCb" checked /> Also type reply into active terminal</label>' +
+            '<span>Reply in your AI chat/tool (Claude Code, OpenCode, Antigravity, or Codex) to continue.</span>' +
             (run.waiting.since ? '<span>Waiting since ' + new Date(run.waiting.since).toLocaleTimeString() + '</span>' : '') +
           '</div>' +
         '</div>';
