@@ -133,6 +133,35 @@ todo=0
 [ -d "$AI" ] && todo=$(grep -rhoF 'TODO(user):' "$AI" 2>/dev/null | wc -l | tr -d ' ')
 report INFO todo_user "$todo TODO(user): line(s) in .ai-sdlc/"
 
+if [ -f "$AI/config.json" ]; then
+  if command -v node >/dev/null 2>&1; then
+    cfg_summary=$(node -e '
+      const fs = require("node:fs");
+      const c = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      console.log(`base=${c.baseBranch || "?"} worktree=${Boolean(c.useWorktree)} workflow=${c.defaultWorkflow || "?"} port=${c.dashboardPort || 4321}`);
+    ' "$AI/config.json" 2>/dev/null || true)
+    if [ -n "$cfg_summary" ]; then
+      report PASS config_present "$cfg_summary"
+    else
+      report FAIL config_present ".ai-sdlc/config.json is invalid JSON"
+    fi
+  else
+    report INFO config_present ".ai-sdlc/config.json present (install node to validate)"
+  fi
+else
+  report INFO config_present ".ai-sdlc/config.json not found (run sdlc-lifecycle init to create)"
+fi
+
+if [ -f "$PLUGIN_DIR/scripts/workflow.mjs" ] && [ -f "$PLUGIN_DIR/scripts/dashboard.mjs" ] && [ -f "$PLUGIN_DIR/scripts/dashboard.sh" ]; then
+  if command -v node >/dev/null 2>&1; then
+    report PASS workflow_dashboard_ready "workflow tracker and dashboard ready (run scripts/dashboard.sh --open)"
+  else
+    report INFO workflow_dashboard_ready "scripts present, install node to run workflow tracker and dashboard"
+  fi
+else
+  report FAIL workflow_dashboard_ready "missing workflow.mjs, dashboard.mjs, or dashboard.sh in $PLUGIN_DIR/scripts"
+fi
+
 if [ "$PROJECT_ONLY" = 1 ]; then
   exit "$FAILED"
 fi
@@ -343,7 +372,7 @@ done
 
 for t in node adb emulator; do
   p=$(command -v "$t" 2>/dev/null)
-  if [ "$t" = node ]; then need="the QA report"; else need="Android device checks"; fi
+  if [ "$t" = node ]; then need="the QA report, workflow tracker, and dashboard"; else need="Android device checks"; fi
   if [ -n "$p" ]; then report INFO "$t" "$p"; else report INFO "$t" "not found on PATH (needed only for $need)"; fi
 done
 

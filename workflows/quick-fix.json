@@ -1,0 +1,42 @@
+{
+  "name": "quick-fix",
+  "description": "Short workflow for small, clear bug fixes: start checks, diagnose, fix, review, verify, and clean finish. Skips design and plan.",
+  "steps": [
+    {
+      "id": "start-checks",
+      "title": "Run doctor and read project rules",
+      "instructions": "Run doctor.sh for the current tool and read .ai-sdlc/lifecycle-rules.md, profile.md, rules/code-practices.md, and rules/test-environment.md."
+    },
+    {
+      "id": "diagnose",
+      "title": "Find root cause",
+      "dependsOn": ["start-checks"],
+      "instructions": "Reproduce the bug, read relevant code and logs, and confirm the exact root cause before editing any source file."
+    },
+    {
+      "id": "fix",
+      "title": "Apply minimal fix",
+      "dependsOn": ["diagnose"],
+      "instructions": "Apply the smallest clean fix following .ai-sdlc/rules/code-practices.md. Commit only your changed files on the working branch."
+    },
+    {
+      "id": "review",
+      "title": "Scoped code review",
+      "dependsOn": ["fix"],
+      "maxRounds": 3,
+      "instructions": "Review the diff with one CP-nn PASS|FAIL|N/A line per rule. If issues are found, mark fail to fix and re-review."
+    },
+    {
+      "id": "verify",
+      "title": "Run tests and build check",
+      "dependsOn": ["review"],
+      "instructions": "Run the relevant unit tests, build, and lint check, and verify no temporary debug overrides remain in git diff."
+    },
+    {
+      "id": "finish",
+      "title": "Summarize fix and hand off",
+      "dependsOn": ["verify"],
+      "instructions": "Report the root cause, changed files, test/build results, and any follow-up notes. Do not push."
+    }
+  ]
+}

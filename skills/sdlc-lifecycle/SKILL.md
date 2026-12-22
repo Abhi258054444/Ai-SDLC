@@ -17,6 +17,13 @@ skills. Read the project copy before step 1; do not restate the rules, follow th
 
 Argument: `resume`, `init`, `doctor`, `learn` or `fix` → that mode. Anything else → `start`; the argument is the feature request.
 
+## Step tracker & custom workflows
+
+For strict step-by-step tracking (works in all four tools), use `node <plugin>/scripts/workflow.mjs` with built-in
+workflows (`full-feature`, `quick-fix`, `qa-only`) or project-custom ones in `.ai-sdlc/workflows/*.json`:
+`init <workflow> --name <run> --feature <slug>`, then loop `next --run <run>` → do the one returned step →
+`done <step-id> --run <run> --summary "..."` until `kind: "finished"`. See `references/workflows.md`.
+
 ## Start checks (start and resume)
 
 1. **Doctor.** Run `bash <plugin>/scripts/doctor.sh --tool <current tool>` from the project (`--tool` name per tool:

@@ -282,7 +282,59 @@ for rel in "${MANAGED_FILES[@]}"; do
 done
 
 # ---- lifecycle-rules.md (always the plugin's copy) ----
-mkdir -p "$AI" || die "cannot create $AI"
+mkdir -p "$AI" "$AI/workflows" "$AI/runs" "$AI/specs" "$AI/plans" "$AI/qa" || die "cannot create $AI subdirectories"
+
+# ---- config.json (project-owned; created once, never overwritten, and skipped if project is newer than plugin) ----
+CONFIG_FILE="$AI/config.json"
+PROJECT_NEWER=0
+if [ -e "$AI/lifecycle-rules.md" ]; then
+  _lver=$(head -1 "$AI/lifecycle-rules.md" | sed -nE 's/^<!-- ai-sdlc lifecycle rules v?([0-9][^ ]*) -->$/\1/p')
+  if [ -n "$_lver" ] && [ "$(version_cmp "$_lver" "$PLUGIN_VERSION")" = 1 ]; then
+    PROJECT_NEWER=1
+  fi
+fi
+if [ ! -e "$CONFIG_FILE" ] && [ "$PROJECT_NEWER" = 1 ]; then
+  echo "kept      .ai-sdlc/config.json (skipped: project v$_lver is newer than plugin v$PLUGIN_VERSION)"
+elif [ ! -e "$CONFIG_FILE" ]; then
+  def_base=$(git -C "$PROJECT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  if [ -z "$def_base" ] || [ "$def_base" = "HEAD" ]; then def_base="main"; fi
+  def_prefix="feature/"
+  def_wt="false"
+  def_wf="full-feature"
+  def_port="4321"
+
+  if [ "$YES" = 0 ] && [ -t 0 ]; then
+    echo "Configuring .ai-sdlc/config.json (press Enter for defaults):"
+    printf "  Base branch for new branches / worktrees [%s]: " "$def_base"
+    read -r ans; [ -n "$ans" ] && def_base="$ans"
+    printf "  Branch prefix [%s]: " "$def_prefix"
+    read -r ans; [ -n "$ans" ] && def_prefix="$ans"
+    printf "  Use isolated git worktrees by default? [y/N]: "
+    read -r ans
+    case "$ans" in [yY]|[yY][eE][sS]) def_wt="true" ;; *) def_wt="false" ;; esac
+    printf "  Default workflow (full-feature | quick-fix | qa-only) [%s]: " "$def_wf"
+    read -r ans; [ -n "$ans" ] && def_wf="$ans"
+    printf "  Dashboard port [%s]: " "$def_port"
+    read -r ans; [ -n "$ans" ] && def_port="$ans"
+  fi
+
+  CFG_BASE="$def_base" CFG_PREFIX="$def_prefix" CFG_WT="$def_wt" CFG_WF="$def_wf" CFG_PORT="$def_port" \
+    node -e '
+      const fs = require("node:fs");
+      const port = Number(process.env.CFG_PORT);
+      const cfg = {
+        baseBranch: process.env.CFG_BASE || "main",
+        branchPrefix: process.env.CFG_PREFIX || "feature/",
+        useWorktree: process.env.CFG_WT === "true",
+        defaultWorkflow: process.env.CFG_WF || "full-feature",
+        dashboardPort: Number.isInteger(port) && port > 0 && port <= 65535 ? port : 4321,
+      };
+      fs.writeFileSync(process.argv[1], JSON.stringify(cfg, null, 2) + "\n", "utf8");
+    ' "$CONFIG_FILE" || die "cannot write .ai-sdlc/config.json"
+  echo "created   .ai-sdlc/config.json"
+else
+  echo "kept      .ai-sdlc/config.json (project-owned)"
+fi
 if [ ! -e "$AI/lifecycle-rules.md" ]; then
   cp "$RULES_SRC" "$AI/lifecycle-rules.md" || die "cannot write .ai-sdlc/lifecycle-rules.md"
   echo "created   .ai-sdlc/lifecycle-rules.md ($(head -1 "$RULES_SRC"))"

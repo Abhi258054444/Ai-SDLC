@@ -1,0 +1,665 @@
+#!/usr/bin/env node
+// Stateless workflow step tracker for Ai-SDLC (inspired by yok's init/next/done model).
+// Zero external dependencies; uses append-only JSONL events in <project>/.ai-sdlc/runs/<name>/events.jsonl.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = path.resolve(HERE, '..');
+const BUILTIN_WORKFLOWS_DIR = path.join(PLUGIN_ROOT, 'workflows');
+const MAX_REJECTIONS = 3;
+
+function fail(message, extra = undefined) {
+  if (extra) {
+    process.stderr.write(JSON.stringify({ ok: false, error: message, ...extra }, null, 2) + '\n');
+  } else {
+    process.stderr.write(message + '\n');
+  }
+  process.exit(1);
+}
+
+function printJson(value) {
+  process.stdout.write(JSON.stringify(value, null, 2) + '\n');
+}
+
+function parseArgs(argv) {
+  const positionals = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token.startsWith('--')) {
+      const key = token.slice(2);
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        flags[key] = next;
+        i += 1;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positionals.push(token);
+    }
+  }
+  return { positionals, flags };
+}
+
+function resolveProjectDir(flagValue) {
+  if (flagValue && typeof flagValue === 'string') {
+    return path.resolve(flagValue);
+  }
+  try {
+    return execSync('git rev-parse --show-toplevel', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return process.cwd();
+  }
+}
+
+function projectWorkflowsDir(projectDir) {
+  return path.join(projectDir, '.ai-sdlc', 'workflows');
+}
+
+function runsRootDir(projectDir) {
+  return path.join(projectDir, '.ai-sdlc', 'runs');
+}
+
+function runDir(projectDir, runName) {
+  return path.join(runsRootDir(projectDir), runName);
+}
+
+function worktreeDir(projectDir, runName) {
+  return path.join(projectDir, '.ai-sdlc', 'worktrees', runName);
+}
+
+function eventsFile(projectDir, runName) {
+  return path.join(runDir(projectDir, runName), 'events.jsonl');
+}
+
+function effectiveWorkDir(projectDir, state) {
+  return state && state.worktreePath ? state.worktreePath : projectDir;
+}
+
+function loadProjectConfig(projectDir) {
+  const cfgPath = path.join(projectDir, '.ai-sdlc', 'config.json');
+  if (!fs.existsSync(cfgPath)) return {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function isSafeName(name) {
+  return typeof name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name);
+}
+
+function listWorkflowFiles(dir, source) {
+  if (!fs.existsSync(dir)) return [];
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const results = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    const fullPath = path.join(dir, entry.name);
+    let parsed = null;
+    try {
+      parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+    } catch {
+      // Surface invalid files in verify; keep listing resilient.
+    }
+    results.push({
+      name: parsed && typeof parsed.name === 'string' ? parsed.name : entry.name.replace(/\.json$/, ''),
+      description: parsed && typeof parsed.description === 'string' ? parsed.description : '(invalid JSON)',
+      source,
+      path: fullPath,
+    });
+  }
+  return results;
+}
+
+function resolveWorkflowPath(nameOrPath, projectDir) {
+  if (!nameOrPath) fail('Missing workflow name or file path.');
+  const candidate = path.resolve(projectDir, nameOrPath);
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+    return candidate;
+  }
+  const cleanName = nameOrPath.replace(/\.json$/, '');
+  const projCandidate = path.join(projectWorkflowsDir(projectDir), `${cleanName}.json`);
+  if (fs.existsSync(projCandidate)) return projCandidate;
+  const builtinCandidate = path.join(BUILTIN_WORKFLOWS_DIR, `${cleanName}.json`);
+  if (fs.existsSync(builtinCandidate)) return builtinCandidate;
+  fail(`Workflow "${nameOrPath}" not found in ${projectWorkflowsDir(projectDir)} or ${BUILTIN_WORKFLOWS_DIR}.`);
+}
+
+function loadAndValidateWorkflow(filePath) {
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    return { valid: false, errors: [`Cannot read ${filePath}: ${err.message}`], workflow: null };
+  }
+  let wf;
+  try {
+    wf = JSON.parse(raw);
+  } catch (err) {
+    return { valid: false, errors: [`Invalid JSON in ${filePath}: ${err.message}`], workflow: null };
+  }
+
+  const errors = [];
+  if (!wf || typeof wf !== 'object' || Array.isArray(wf)) {
+    errors.push('Workflow root must be a JSON object.');
+    return { valid: false, errors, workflow: null };
+  }
+  if (!isSafeName(wf.name)) errors.push('`name` is required and must use letters, numbers, ".", "_", or "-".');
+  if (typeof wf.description !== 'string' || !wf.description.trim()) errors.push('`description` must be a non-empty string.');
+  if (!Array.isArray(wf.steps) || wf.steps.length === 0) {
+    errors.push('`steps` must be a non-empty array.');
+    return { valid: false, errors, workflow: null };
+  }
+
+  const seenIds = new Set();
+  for (let i = 0; i < wf.steps.length; i += 1) {
+    const step = wf.steps[i];
+    const label = `steps[${i}]`;
+    if (!step || typeof step !== 'object' || Array.isArray(step)) {
+      errors.push(`${label} must be an object.`);
+      continue;
+    }
+    if (!isSafeName(step.id)) {
+      errors.push(`${label}.id is required and must use letters, numbers, ".", "_", or "-".`);
+    } else if (seenIds.has(step.id)) {
+      errors.push(`Duplicate step id: "${step.id}".`);
+    } else {
+      seenIds.add(step.id);
+    }
+    if (typeof step.title !== 'string' || !step.title.trim()) errors.push(`${label}.title must be a non-empty string.`);
+    if (typeof step.instructions !== 'string' || !step.instructions.trim()) {
+      errors.push(`${label}.instructions must be a non-empty string.`);
+    }
+    if (step.type !== undefined && step.type !== 'step' && step.type !== 'compact') {
+      errors.push(`${label}.type must be "step" or "compact".`);
+    }
+    if (step.keep !== undefined && (!Array.isArray(step.keep) || step.keep.some((k) => typeof k !== 'string'))) {
+      errors.push(`${label}.keep must be an array of strings.`);
+    }
+    if (step.requireFiles !== undefined && (!Array.isArray(step.requireFiles) || step.requireFiles.some((f) => typeof f !== 'string'))) {
+      errors.push(`${label}.requireFiles must be an array of file paths.`);
+    }
+    if (step.verifyCmd !== undefined && typeof step.verifyCmd !== 'string') {
+      errors.push(`${label}.verifyCmd must be a string.`);
+    }
+    if (step.dependsOn !== undefined && (!Array.isArray(step.dependsOn) || step.dependsOn.some((d) => typeof d !== 'string'))) {
+      errors.push(`${label}.dependsOn must be an array of step ids.`);
+    }
+    if (step.maxRounds !== undefined && (!Number.isInteger(step.maxRounds) || step.maxRounds < 1)) {
+      errors.push(`${label}.maxRounds must be a positive integer.`);
+    }
+    if (step.allowFailure !== undefined && typeof step.allowFailure !== 'boolean') {
+      errors.push(`${label}.allowFailure must be a boolean.`);
+    }
+  }
+
+  for (const step of wf.steps) {
+    if (!Array.isArray(step.dependsOn)) continue;
+    for (const dep of step.dependsOn) {
+      if (!seenIds.has(dep)) {
+        errors.push(`Step "${step.id}" dependsOn unknown step "${dep}".`);
+      } else if (dep === step.id) {
+        errors.push(`Step "${step.id}" cannot depend on itself.`);
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors, workflow: wf };
+}
+
+function appendEvent(projectDir, runName, event) {
+  const file = eventsFile(projectDir, runName);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const record = { ts: new Date().toISOString(), ...event };
+  fs.appendFileSync(file, JSON.stringify(record) + '\n', 'utf8');
+  return record;
+}
+
+function readEvents(projectDir, runName) {
+  const file = eventsFile(projectDir, runName);
+  if (!fs.existsSync(file)) fail(`Run "${runName}" not found (${file}).`);
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l.trim());
+  return lines.map((line, index) => {
+    try {
+      return JSON.parse(line);
+    } catch {
+      fail(`Corrupt event at ${file}:${index + 1}`);
+    }
+  });
+}
+
+function expandTemplate(text, vars) {
+  if (typeof text !== 'string') return text;
+  return text.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => (vars[key] !== undefined ? String(vars[key]) : match));
+}
+
+function foldState(events) {
+  const state = {
+    run: null,
+    workflowPath: null,
+    workflowName: null,
+    vars: {},
+    worktreePath: null,
+    branch: null,
+    baseBranch: null,
+    steps: {},
+    activeStepId: null,
+  };
+  for (const ev of events) {
+    if (ev.type === 'run.started') {
+      state.run = ev.run;
+      state.workflowPath = ev.workflowPath;
+      state.workflowName = ev.workflowName;
+      state.vars = ev.vars || {};
+      state.worktreePath = ev.worktreePath || null;
+      state.branch = ev.branch || null;
+      state.baseBranch = ev.baseBranch || null;
+    } else if (ev.type === 'worktree.removed') {
+      state.worktreePath = null;
+    } else if (ev.type === 'step.started') {
+      const prev = state.steps[ev.stepId] || { rounds: 0, rejections: 0, history: [] };
+      state.steps[ev.stepId] = {
+        ...prev,
+        status: 'active',
+        round: ev.round,
+        rounds: Math.max(prev.rounds, ev.round),
+      };
+      state.activeStepId = ev.stepId;
+    } else if (ev.type === 'step.rejected') {
+      const prev = state.steps[ev.stepId] || { rounds: 1, rejections: 0, history: [] };
+      state.steps[ev.stepId] = {
+        ...prev,
+        status: 'active',
+        rejections: prev.rejections + 1,
+        lastError: ev.reason,
+      };
+    } else if (ev.type === 'step.completed') {
+      const prev = state.steps[ev.stepId] || { rounds: ev.round || 1, rejections: 0, history: [] };
+      state.steps[ev.stepId] = {
+        ...prev,
+        status: 'passed',
+        round: ev.round || prev.round || 1,
+        summary: ev.summary || '',
+        rejections: 0,
+        history: [...prev.history, { round: ev.round || 1, status: 'pass', summary: ev.summary || '' }],
+      };
+      if (state.activeStepId === ev.stepId) state.activeStepId = null;
+    } else if (ev.type === 'step.failed') {
+      const prev = state.steps[ev.stepId] || { rounds: ev.round || 1, rejections: 0, history: [] };
+      state.steps[ev.stepId] = {
+        ...prev,
+        status: 'failed',
+        round: ev.round || prev.round || 1,
+        summary: ev.summary || '',
+        history: [...prev.history, { round: ev.round || 1, status: 'fail', summary: ev.summary || '' }],
+      };
+      if (state.activeStepId === ev.stepId) state.activeStepId = null;
+    }
+  }
+  return state;
+}
+
+function cmdList(flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const builtins = listWorkflowFiles(BUILTIN_WORKFLOWS_DIR, 'built-in');
+  const customs = listWorkflowFiles(projectWorkflowsDir(projectDir), 'project');
+  // Project workflows with the same name override built-ins.
+  const byName = new Map();
+  for (const wf of builtins) byName.set(wf.name, wf);
+  for (const wf of customs) byName.set(wf.name, wf);
+  printJson({ workflows: Array.from(byName.values()) });
+}
+
+function cmdVerify(positionals, flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const target = positionals[0];
+  const filePath = resolveWorkflowPath(target, projectDir);
+  const result = loadAndValidateWorkflow(filePath);
+  if (!result.valid) {
+    fail(`Workflow validation failed for ${filePath}`, { errors: result.errors });
+  }
+  printJson({ ok: true, name: result.workflow.name, steps: result.workflow.steps.length, path: filePath });
+}
+
+function cmdInit(positionals, flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const config = loadProjectConfig(projectDir);
+  const target = positionals[0] || config.defaultWorkflow || 'full-feature';
+  const runName = flags.name;
+  if (!isSafeName(runName)) {
+    fail('Provide a valid --name <run-name> (letters, numbers, ".", "_", or "-").');
+  }
+  const filePath = resolveWorkflowPath(target, projectDir);
+  const check = loadAndValidateWorkflow(filePath);
+  if (!check.valid) fail(`Workflow validation failed for ${filePath}`, { errors: check.errors });
+
+  const file = eventsFile(projectDir, runName);
+  if (fs.existsSync(file)) fail(`Run "${runName}" already exists (${file}). Pick a new --name or use next/status.`);
+
+  const vars = {
+    run: runName,
+    feature: typeof flags.feature === 'string' && flags.feature.trim() ? flags.feature.trim() : runName,
+  };
+
+  const wantWorktree = flags['no-worktree']
+    ? false
+    : flags.worktree !== undefined
+      ? Boolean(flags.worktree)
+      : Boolean(config.useWorktree);
+
+  let worktreePath = null;
+  let branch = null;
+  let baseBranch = null;
+  if (wantWorktree) {
+    if (typeof flags.base === 'string' && flags.base.trim()) {
+      baseBranch = flags.base.trim();
+    } else if (typeof config.baseBranch === 'string' && config.baseBranch.trim()) {
+      baseBranch = config.baseBranch.trim();
+    } else {
+      try {
+        baseBranch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      } catch {
+        fail('Cannot determine base branch for --worktree. Set baseBranch in .ai-sdlc/config.json or pass --base <branch>.');
+      }
+    }
+    const prefix = typeof config.branchPrefix === 'string' ? config.branchPrefix : 'feature/';
+    branch = typeof flags.branch === 'string' && flags.branch.trim()
+      ? flags.branch.trim()
+      : `${prefix}${vars.feature}`;
+    worktreePath = worktreeDir(projectDir, runName);
+    if (fs.existsSync(worktreePath)) {
+      fail(`Worktree path already exists: ${worktreePath}`);
+    }
+    fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
+    try {
+      execSync(`git worktree add -b ${JSON.stringify(branch)} ${JSON.stringify(worktreePath)} ${JSON.stringify(baseBranch)}`, {
+        cwd: projectDir,
+        stdio: 'pipe',
+        encoding: 'utf8',
+      });
+    } catch (err) {
+      fail(`Failed to create worktree: ${(err.stderr || err.message || '').toString().trim()}`);
+    }
+  }
+
+  appendEvent(projectDir, runName, {
+    type: 'run.started',
+    run: runName,
+    workflowName: check.workflow.name,
+    workflowPath: filePath,
+    vars,
+    worktreePath,
+    branch,
+    baseBranch,
+  });
+
+  printJson({
+    ok: true,
+    run: runName,
+    workflow: check.workflow.name,
+    eventsFile: file,
+    ...(worktreePath ? { worktreePath, branch, baseBranch } : {}),
+    totalSteps: check.workflow.steps.length,
+    nextCmd: `node ${path.relative(projectDir, fileURLToPath(import.meta.url))} next --run ${runName}`,
+  });
+}
+
+function pickNextStep(workflow, state) {
+  for (const step of workflow.steps) {
+    const info = state.steps[step.id];
+    const maxRounds = step.maxRounds || 1;
+
+    if (info && info.status === 'active') {
+      return { kind: 'step', step, round: info.round || 1, resumed: true };
+    }
+    if (info && info.status === 'passed') {
+      continue;
+    }
+    if (info && info.status === 'failed') {
+      if ((info.round || 1) < maxRounds) {
+        return { kind: 'step', step, round: (info.round || 1) + 1, retryAfterFail: true };
+      }
+      if (step.allowFailure) {
+        continue;
+      }
+      return {
+        kind: 'blocked',
+        stepId: step.id,
+        reason: `Step "${step.id}" failed after ${info.round || 1}/${maxRounds} round(s): ${info.summary || 'no details'}.`,
+      };
+    }
+
+    const deps = Array.isArray(step.dependsOn) ? step.dependsOn : [];
+    const depsSatisfied = deps.every((depId) => {
+      const depInfo = state.steps[depId];
+      const depDef = workflow.steps.find((s) => s.id === depId);
+      if (!depInfo) return false;
+      if (depInfo.status === 'passed') return true;
+      if (depInfo.status === 'failed' && depDef && depDef.allowFailure) return true;
+      return false;
+    });
+    if (depsSatisfied) {
+      return { kind: 'step', step, round: 1, resumed: false };
+    }
+  }
+  return { kind: 'finished' };
+}
+
+function cmdNext(flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const runName = flags.run;
+  if (!isSafeName(runName)) fail('Provide --run <run-name>.');
+  const events = readEvents(projectDir, runName);
+  const state = foldState(events);
+  const check = loadAndValidateWorkflow(state.workflowPath);
+  if (!check.valid) fail(`Workflow changed or invalid: ${state.workflowPath}`, { errors: check.errors });
+
+  const pick = pickNextStep(check.workflow, state);
+  if (pick.kind === 'finished') {
+    printJson({
+      kind: 'finished',
+      run: runName,
+      workflow: check.workflow.name,
+      completedSteps: check.workflow.steps.map((s) => s.id),
+    });
+    return;
+  }
+  if (pick.kind === 'blocked') {
+    printJson({
+      kind: 'blocked',
+      run: runName,
+      workflow: check.workflow.name,
+      stepId: pick.stepId,
+      reason: pick.reason,
+    });
+    return;
+  }
+
+  const { step, round, resumed } = pick;
+  if (!resumed) {
+    appendEvent(projectDir, runName, { type: 'step.started', stepId: step.id, round });
+  }
+
+  const requireFiles = (step.requireFiles || []).map((f) => expandTemplate(f, state.vars));
+  const verifyCmd = step.verifyCmd ? expandTemplate(step.verifyCmd, state.vars) : null;
+  const selfRel = path.relative(projectDir, fileURLToPath(import.meta.url));
+  printJson({
+    kind: step.type === 'compact' ? 'compact' : 'step',
+    run: runName,
+    workflow: check.workflow.name,
+    stepId: step.id,
+    title: step.title,
+    round,
+    maxRounds: step.maxRounds || 1,
+    resumed: Boolean(resumed),
+    instructions: expandTemplate(step.instructions, state.vars),
+    ...(Array.isArray(step.keep) && step.keep.length > 0 ? { keep: step.keep.map((k) => expandTemplate(k, state.vars)) } : {}),
+    ...(state.worktreePath ? { worktreePath: state.worktreePath, branch: state.branch, baseBranch: state.baseBranch } : {}),
+    requireFiles,
+    verifyCmd,
+    doneCmd: `node ${selfRel} done ${step.id} --run ${runName} --summary "<one-line summary>"`,
+  });
+}
+
+function cmdDone(positionals, flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const stepId = positionals[0];
+  const runName = flags.run;
+  const status = flags.status || 'pass';
+  const summary = typeof flags.summary === 'string' ? flags.summary : '';
+
+  if (!isSafeName(stepId)) fail('Usage: done <step-id> --run <run-name> [--status pass|fail] [--summary "..."]');
+  if (!isSafeName(runName)) fail('Provide --run <run-name>.');
+  if (status !== 'pass' && status !== 'fail') fail('--status must be "pass" or "fail".');
+
+  const events = readEvents(projectDir, runName);
+  const state = foldState(events);
+  const check = loadAndValidateWorkflow(state.workflowPath);
+  if (!check.valid) fail(`Workflow changed or invalid: ${state.workflowPath}`, { errors: check.errors });
+
+  const step = check.workflow.steps.find((s) => s.id === stepId);
+  if (!step) fail(`Unknown step "${stepId}" in workflow "${check.workflow.name}".`);
+
+  const info = state.steps[stepId];
+  if (!info || info.status !== 'active') {
+    fail(
+      `Cannot complete "${stepId}": it is not the active step. Call "next --run ${runName}" first.`,
+      { retryable: true, activeStepId: state.activeStepId },
+    );
+  }
+
+  const workDir = effectiveWorkDir(projectDir, state);
+  const round = info.round || 1;
+  if (status === 'pass') {
+    const missingFiles = [];
+    for (const rawFile of step.requireFiles || []) {
+      const rel = expandTemplate(rawFile, state.vars);
+      const abs = path.resolve(workDir, rel);
+      if (!fs.existsSync(abs)) {
+        missingFiles.push(rel);
+      }
+    }
+
+    let verifyError = null;
+    if (missingFiles.length === 0 && step.verifyCmd) {
+      const cmd = expandTemplate(step.verifyCmd, state.vars);
+      try {
+        execSync(cmd, { cwd: workDir, stdio: 'pipe', encoding: 'utf8' });
+      } catch (err) {
+        verifyError = (err.stderr || err.stdout || err.message || 'Verification command failed').toString().trim().slice(0, 600);
+      }
+    }
+
+    if (missingFiles.length > 0 || verifyError) {
+      const reason = missingFiles.length > 0
+        ? `Missing required file(s): ${missingFiles.join(', ')}`
+        : `Verify command failed: ${verifyError}`;
+      appendEvent(projectDir, runName, { type: 'step.rejected', stepId, round, reason });
+      const rejections = (info.rejections || 0) + 1;
+      if (rejections >= MAX_REJECTIONS) {
+        appendEvent(projectDir, runName, { type: 'step.failed', stepId, round, summary: `Rejected ${rejections} times: ${reason}` });
+        fail(reason, { retryable: false, rejections, stepFailed: true });
+      }
+      fail(reason, { retryable: true, rejections, missingFiles, verifyError });
+    }
+
+    appendEvent(projectDir, runName, { type: 'step.completed', stepId, round, summary });
+    printJson({ ok: true, run: runName, stepId, status: 'pass', round });
+    return;
+  }
+
+  appendEvent(projectDir, runName, { type: 'step.failed', stepId, round, summary });
+  const maxRounds = step.maxRounds || 1;
+  printJson({
+    ok: true,
+    run: runName,
+    stepId,
+    status: 'fail',
+    round,
+    maxRounds,
+    willRetry: round < maxRounds,
+  });
+}
+
+function cmdStatus(flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const runName = flags.run;
+  if (!isSafeName(runName)) fail('Provide --run <run-name>.');
+  const events = readEvents(projectDir, runName);
+  const state = foldState(events);
+  const check = loadAndValidateWorkflow(state.workflowPath);
+  if (!check.valid) fail(`Workflow changed or invalid: ${state.workflowPath}`, { errors: check.errors });
+
+  const lines = [`Run: ${runName} (${check.workflow.name})`];
+  if (state.worktreePath) {
+    lines.push(`Worktree: ${state.worktreePath} (branch: ${state.branch || '?'})`);
+  }
+  for (const step of check.workflow.steps) {
+    const info = state.steps[step.id];
+    let mark = '○';
+    let detail = '';
+    if (info) {
+      if (info.status === 'passed') {
+        mark = '✓';
+        detail = info.summary ? ` — ${info.summary}` : '';
+      } else if (info.status === 'active') {
+        mark = '▶';
+        detail = ` (round ${info.round || 1}/${step.maxRounds || 1})`;
+      } else if (info.status === 'failed') {
+        mark = '✗';
+        detail = ` (failed round ${info.round || 1}/${step.maxRounds || 1})`;
+      }
+    }
+    lines.push(`  ${mark} ${step.id}: ${step.title}${detail}`);
+  }
+  process.stdout.write(lines.join('\n') + '\n');
+}
+
+function cmdCleanup(flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const runName = flags.run;
+  if (!isSafeName(runName)) fail('Provide --run <run-name>.');
+  const events = readEvents(projectDir, runName);
+  const state = foldState(events);
+  if (!state.worktreePath) {
+    printJson({ ok: true, run: runName, removed: false, message: 'No active worktree for this run.' });
+    return;
+  }
+  const forceFlag = flags.force ? ' --force' : '';
+  try {
+    execSync(`git worktree remove${forceFlag} ${JSON.stringify(state.worktreePath)}`, {
+      cwd: projectDir,
+      stdio: 'pipe',
+      encoding: 'utf8',
+    });
+  } catch (err) {
+    fail(`Failed to remove worktree: ${(err.stderr || err.message || '').toString().trim()}`);
+  }
+  appendEvent(projectDir, runName, { type: 'worktree.removed', worktreePath: state.worktreePath });
+  printJson({ ok: true, run: runName, removed: true, worktreePath: state.worktreePath, branch: state.branch });
+}
+
+function main() {
+  const { positionals, flags } = parseArgs(process.argv.slice(2));
+  const cmd = positionals.shift();
+  switch (cmd) {
+    case 'list': return cmdList(flags);
+    case 'verify': return cmdVerify(positionals, flags);
+    case 'init': return cmdInit(positionals, flags);
+    case 'next': return cmdNext(flags);
+    case 'done': return cmdDone(positionals, flags);
+    case 'status': return cmdStatus(flags);
+    case 'cleanup': return cmdCleanup(flags);
+    default:
+      fail('Usage: workflow.mjs <list | verify <wf> | init <wf> --name <run> [--worktree] | next --run <run> | done <step> --run <run> | status --run <run> | cleanup --run <run>>');
+  }
+}
+
+main();

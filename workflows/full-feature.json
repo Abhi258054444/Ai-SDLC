@@ -1,0 +1,113 @@
+{
+  "name": "full-feature",
+  "description": "Full 15-rule Ai-SDLC lifecycle: start checks, design, plan + test cases, build, review, emulator QA loop, report, and clean local finish.",
+  "steps": [
+    {
+      "id": "start-checks",
+      "title": "Run doctor and read project rules",
+      "instructions": "Run doctor.sh for the current tool and read .ai-sdlc/lifecycle-rules.md, profile.md, rules/code-practices.md, rules/figma-check.md, rules/test-environment.md, rules/qa-check.md, and qa-cases.md."
+    },
+    {
+      "id": "clean-and-branch",
+      "title": "Clean project check and feature branch",
+      "dependsOn": ["start-checks"],
+      "instructions": "Check git status --porcelain --untracked-files=no (rule 12). If dirty, ask the user before continuing. Record the base branch and switch to feature/{feature} (rule 11)."
+    },
+    {
+      "id": "design",
+      "title": "Design doc (Gate 1)",
+      "dependsOn": ["clean-and-branch"],
+      "requireFiles": [".ai-sdlc/specs/{feature}-design.md"],
+      "instructions": "Run superpowers:brainstorming under rules 1 and 4 and save the design doc to .ai-sdlc/specs/{feature}-design.md. Export full-board Figma overview if a link is provided, add a Testable behaviours section (rule 13), and get user approval before proceeding."
+    },
+    {
+      "id": "plan-and-tests",
+      "title": "Implementation plan and test cases (Gate 2)",
+      "dependsOn": ["design"],
+      "requireFiles": [
+        ".ai-sdlc/plans/{feature}.md",
+        ".ai-sdlc/qa/{feature}/test-cases.md"
+      ],
+      "instructions": "Run superpowers:writing-plans (visual-check steps on UI tasks, rule 5) saving to .ai-sdlc/plans/{feature}.md, then dispatch the QA-author agent to write .ai-sdlc/qa/{feature}/test-cases.md. Present plan and test cases together for Gate 2 approval."
+    },
+    {
+      "id": "compact-after-plan",
+      "type": "compact",
+      "title": "Save handoff note and compact context (after plan)",
+      "dependsOn": ["plan-and-tests"],
+      "requireFiles": [".ai-sdlc/runs/{run}/handoff-after-plan.md"],
+      "keep": [
+        "Design doc path (.ai-sdlc/specs/{feature}-design.md) and approved decisions",
+        "Approved plan path (.ai-sdlc/plans/{feature}.md) and test cases (.ai-sdlc/qa/{feature}/test-cases.md)",
+        "Base branch, feature branch, and any pre-existing dirty file paths",
+        "Figma frame map and token/geometry contract for touched screens"
+      ],
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-plan.md, then compact/summarize the conversation before starting implementation so the build runs with clean context and zero lost decisions."
+    },
+    {
+      "id": "implement",
+      "title": "Build all tasks (subagent-driven)",
+      "dependsOn": ["compact-after-plan"],
+      "instructions": "Run superpowers:subagent-driven-development with rule files in every brief (rule 7). Open every Figma/app screenshot pair yourself before marking UI tasks complete (rule 6). Do not ask mid-run questions (rule 1)."
+    },
+    {
+      "id": "compact-after-implement",
+      "type": "compact",
+      "title": "Save handoff note and compact context (after build)",
+      "dependsOn": ["implement"],
+      "requireFiles": [".ai-sdlc/runs/{run}/handoff-after-implement.md"],
+      "keep": [
+        "Feature branch, base branch, and commit list",
+        "Summary of implemented tasks and touched files",
+        "Visual-check outcomes and any parked blockers"
+      ],
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-implement.md, then compact/summarize the conversation before running the final review."
+    },
+    {
+      "id": "final-review",
+      "title": "Whole-branch final review",
+      "dependsOn": ["compact-after-implement"],
+      "instructions": "Run the whole-branch code review with one CP-nn PASS|FAIL|N/A line per code-practice rule (rule 7). Keep the SDD workspace for QA (rule 13)."
+    },
+    {
+      "id": "compact-after-review",
+      "type": "compact",
+      "title": "Save handoff note and compact context (after review)",
+      "dependsOn": ["final-review"],
+      "requireFiles": [".ai-sdlc/runs/{run}/handoff-after-review.md"],
+      "keep": [
+        "Review verdict, fixes applied, and any remaining findings",
+        "Feature branch and test cases path (.ai-sdlc/qa/{feature}/test-cases.md)",
+        "Device/account setup notes and parked blockers"
+      ],
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-review.md, then compact/summarize the conversation before starting the emulator QA loop."
+    },
+    {
+      "id": "qa-loop",
+      "title": "Emulator QA and fix loop (max 10 rounds)",
+      "dependsOn": ["compact-after-review"],
+      "maxRounds": 10,
+      "requireFiles": [".ai-sdlc/qa/{feature}/qa-results.jsonl"],
+      "instructions": "Run rule-13 preflight (build + install debug app, check device), then dispatch the QA runner for phone then tablet. Record evidence to .ai-sdlc/qa/{feature}/qa-results.jsonl. If any P1/P2 fails, fix in one subagent (debug mode at 2 reopens) and mark this step fail to run the next round; mark pass when clean."
+    },
+    {
+      "id": "final-verify",
+      "title": "Unit tests, build, and lint check",
+      "dependsOn": ["qa-loop"],
+      "instructions": "Verify via git diff that no temporary QA/test overrides remain, and run unit tests, build, and lint on the post-QA code."
+    },
+    {
+      "id": "qa-report",
+      "title": "Generate HTML QA report",
+      "dependsOn": ["final-verify"],
+      "requireFiles": [".ai-sdlc/qa/{feature}/qa-report.html"],
+      "instructions": "Run scripts/qa-report.sh .ai-sdlc/qa/{feature} and verify zero missing media warnings."
+    },
+    {
+      "id": "finish",
+      "title": "Clean local finish (no push)",
+      "dependsOn": ["qa-report"],
+      "instructions": "Create backup/<branch>-<short-sha>, soft-reset to the recorded base branch, unstage .ai-sdlc/ (runs, specs, plans, qa), and report rulings, parked items, blocked TCs, and the path to .ai-sdlc/qa/{feature}/qa-report.html (rule 8)."
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "qa-only",
+  "description": "Run QA checks and generate the HTML report without writing feature code.",
+  "steps": [
+    {
+      "id": "start-checks",
+      "title": "Run doctor and read QA rules",
+      "instructions": "Run doctor.sh for the current tool and read .ai-sdlc/rules/qa-check.md, .ai-sdlc/qa-cases.md, and .ai-sdlc/rules/test-environment.md."
+    },
+    {
+      "id": "preflight",
+      "title": "Build, install, and check device",
+      "dependsOn": ["start-checks"],
+      "instructions": "Build and install the current debug build on the target device/emulator (one at a time, phone first). Verify documented test account/setup steps."
+    },
+    {
+      "id": "qa-run",
+      "title": "Run QA test cases",
+      "dependsOn": ["preflight"],
+      "requireFiles": [".ai-sdlc/qa/{feature}/qa-results.jsonl"],
+      "instructions": "Run the feature test cases, standing checks (QA-nn), and app regression cases (AR-nn). Record screenshots, videos, logs, and results into .ai-sdlc/qa/{feature}/qa-results.jsonl."
+    },
+    {
+      "id": "qa-report",
+      "title": "Generate HTML QA report",
+      "dependsOn": ["qa-run"],
+      "requireFiles": [".ai-sdlc/qa/{feature}/qa-report.html"],
+      "instructions": "Run scripts/qa-report.sh .ai-sdlc/qa/{feature} and share the path and summary of pass/fail/blocked counts."
+    }
+  ]
+}

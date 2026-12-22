@@ -1385,6 +1385,215 @@ check_docs_present() {
   [ "$ok" = 1 ] && pass
 }
 
+check_workflow_engine() {
+  local wf_js="$REPO/scripts/workflow.mjs" dir ok=1
+  [ -f "$wf_js" ] || { fail "missing $wf_js"; return; }
+  node --check "$wf_js" || { fail "workflow.mjs syntax error"; return; }
+
+  dir=$(mkfixture workflow-engine)
+  # Verify all three built-in starter workflows.
+  for wf in full-feature quick-fix qa-only; do
+    node "$wf_js" verify "$wf" --project "$dir" >/dev/null 2>&1 || { fail "verify failed for $wf"; ok=0; }
+  done
+
+  # Create a project-custom workflow with required file + retry loop.
+  mkdir -p "$dir/.ai-sdlc/workflows"
+  cat >"$dir/.ai-sdlc/workflows/custom-test.json" <<'JSON'
+{
+  "name": "custom-test",
+  "description": "Custom test workflow",
+  "steps": [
+    {
+      "id": "step-one",
+      "title": "Create output file",
+      "requireFiles": ["out/{feature}.txt"],
+      "instructions": "Write out/{feature}.txt"
+    },
+    {
+      "id": "compact-step",
+      "type": "compact",
+      "title": "Compact context",
+      "dependsOn": ["step-one"],
+      "keep": ["Keep out/{feature}.txt path"],
+      "requireFiles": [".ai-sdlc/runs/{run}/handoff.md"],
+      "instructions": "Save handoff note"
+    },
+    {
+      "id": "step-two",
+      "title": "Loop check",
+      "dependsOn": ["compact-step"],
+      "maxRounds": 2,
+      "instructions": "Verify result"
+    }
+  ]
+}
+JSON
+
+  node "$wf_js" list --project "$dir" | grep -q '"custom-test"' || { fail "list missing custom-test"; ok=0; }
+  node "$wf_js" verify custom-test --project "$dir" >/dev/null 2>&1 || { fail "verify failed for custom-test"; ok=0; }
+  node "$wf_js" init custom-test --name run1 --feature demo --project "$dir" >/dev/null 2>&1 || { fail "init failed"; ok=0; }
+
+  # First next hands out step-one.
+  node "$wf_js" next --run run1 --project "$dir" | grep -q '"stepId": "step-one"' || { fail "next did not return step-one"; ok=0; }
+  # Skipping ahead to step-two must fail.
+  if node "$wf_js" done step-two --run run1 --project "$dir" >/dev/null 2>&1; then
+    fail "done allowed skipping step-one"; ok=0
+  fi
+  # Completing step-one without required file must fail.
+  if node "$wf_js" done step-one --run run1 --project "$dir" >/dev/null 2>&1; then
+    fail "done allowed missing required file"; ok=0
+  fi
+  # Create required file -> done passes.
+  mkdir -p "$dir/out" && echo "ok" >"$dir/out/demo.txt"
+  node "$wf_js" done step-one --run run1 --summary "Created file" --project "$dir" >/dev/null 2>&1 || { fail "done failed after file created"; ok=0; }
+
+  # compact-step returns kind=compact with keep list and requires handoff note.
+  local compact_out
+  compact_out=$(node "$wf_js" next --run run1 --project "$dir")
+  grep -q '"kind": "compact"' <<<"$compact_out" || { fail "next did not return kind compact"; ok=0; }
+  grep -q 'Keep out/demo.txt path' <<<"$compact_out" || { fail "compact step did not expand keep"; ok=0; }
+  mkdir -p "$dir/.ai-sdlc/runs/run1" && echo "handoff" >"$dir/.ai-sdlc/runs/run1/handoff.md"
+  node "$wf_js" done compact-step --run run1 --summary "Saved handoff" --project "$dir" >/dev/null 2>&1 || { fail "compact done failed"; ok=0; }
+
+  # step-two round 1 fails -> round 2 retries -> round 2 passes -> finished.
+  node "$wf_js" next --run run1 --project "$dir" | grep -q '"stepId": "step-two"' || { fail "next did not return step-two"; ok=0; }
+  node "$wf_js" done step-two --run run1 --status fail --summary "Retry needed" --project "$dir" | grep -q '"willRetry": true' || { fail "fail round 1 did not trigger retry"; ok=0; }
+  node "$wf_js" next --run run1 --project "$dir" | grep -q '"round": 2' || { fail "next did not advance to round 2"; ok=0; }
+  node "$wf_js" done step-two --run run1 --status pass --summary "Fixed" --project "$dir" >/dev/null 2>&1 || { fail "done pass failed on round 2"; ok=0; }
+  node "$wf_js" next --run run1 --project "$dir" | grep -q '"kind": "finished"' || { fail "next did not return finished"; ok=0; }
+  node "$wf_js" status --run run1 --project "$dir" | grep -q '✓ step-one' || { fail "status missing checkmark"; ok=0; }
+  [ -f "$dir/.ai-sdlc/runs/run1/events.jsonl" ] || { fail "events.jsonl not created under .ai-sdlc/runs/"; ok=0; }
+  [ ! -d "$dir/.superpowers" ] || { fail "unexpected .superpowers dir created"; ok=0; }
+  [ ! -d "$dir/docs" ] || { fail "unexpected docs dir created"; ok=0; }
+
+  # Test --worktree isolation and cleanup inside .ai-sdlc/worktrees/.
+  local wt_dir wt_out wt_init
+  wt_dir=$(mkfixture workflow-worktree)
+  git -C "$wt_dir" config user.email "test@example.com"
+  git -C "$wt_dir" config user.name "Test"
+  echo "init" >"$wt_dir/README.md"
+  git -C "$wt_dir" add README.md
+  git -C "$wt_dir" commit -qm "initial"
+  wt_init=$(node "$wf_js" init quick-fix --name wt-run --feature my-fix --worktree --project "$wt_dir" 2>&1) || { fail "worktree init failed: $wt_init"; ok=0; }
+  [ -d "$wt_dir/.ai-sdlc/worktrees/wt-run" ] || { fail "worktree directory missing"; ok=0; }
+  wt_out=$(node "$wf_js" next --run wt-run --project "$wt_dir")
+  grep -q 'worktrees/wt-run' <<<"$wt_out" || { fail "next missing worktreePath"; ok=0; }
+  grep -q 'feature/my-fix' <<<"$wt_out" || { fail "next missing branch"; ok=0; }
+  node "$wf_js" status --run wt-run --project "$wt_dir" | grep -q 'Worktree:' || { fail "status missing worktree line"; ok=0; }
+  node "$wf_js" cleanup --run wt-run --project "$wt_dir" >/dev/null 2>&1 || { fail "worktree cleanup failed"; ok=0; }
+  [ ! -d "$wt_dir/.ai-sdlc/worktrees/wt-run" ] || { fail "worktree not removed by cleanup"; ok=0; }
+
+  [ "$ok" = 1 ] && pass
+}
+
+check_dashboard() {
+  local dash_js="$REPO/scripts/dashboard.mjs" dash_sh="$REPO/scripts/dashboard.sh" wf_js="$REPO/scripts/workflow.mjs" dir ok=1
+  [ -f "$dash_js" ] && [ -f "$dash_sh" ] || { fail "missing dashboard scripts"; return; }
+  node --check "$dash_js" || { fail "dashboard.mjs syntax error"; return; }
+
+  dir=$(mkfixture dashboard-test)
+  node "$wf_js" init quick-fix --name dash-run --feature dash-feat --project "$dir" >/dev/null 2>&1 || { fail "init dash-run failed"; return; }
+  node "$wf_js" next --run dash-run --project "$dir" >/dev/null 2>&1
+  sleep 1
+  node "$wf_js" done start-checks --run dash-run --summary "Checked" --project "$dir" >/dev/null 2>&1
+  mkdir -p "$dir/.ai-sdlc/specs" && echo "# Design Doc" >"$dir/.ai-sdlc/specs/dash-feat-design.md"
+  echo "secret" >"$dir/outside.txt"
+
+  if ! node -e '
+    const { spawn } = require("node:child_process");
+    const assert = require("node:assert");
+    const proc = spawn("node", [process.argv[1], "--port", "0", "--project", process.argv[2]], { stdio: ["ignore", "pipe", "pipe"] });
+    let buf = "";
+    const timer = setTimeout(() => { proc.kill(); process.exit(1); }, 8000);
+    proc.stdout.on("data", async (chunk) => {
+      buf += chunk.toString();
+      const m = buf.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+      if (!m) return;
+      const base = m[0];
+      try {
+        const htmlRes = await fetch(base + "/");
+        assert.strictEqual(htmlRes.status, 200);
+        const html = await htmlRes.text();
+        assert.ok(html.includes("Ai-SDLC Dashboard"));
+
+        const apiRes = await fetch(base + "/api/runs");
+        assert.strictEqual(apiRes.status, 200);
+        const data = await apiRes.json();
+        assert.strictEqual(data.runs.length, 1);
+        assert.strictEqual(data.runs[0].run, "dash-run");
+        assert.ok(data.runs[0].totalDurationMs >= 500, "expected stage duration >= 500ms");
+        assert.ok(data.runs[0].artifacts.some(a => a.path === "specs/dash-feat-design.md"), "missing design artifact");
+
+        const artRes = await fetch(base + "/api/artifact?path=" + encodeURIComponent("specs/dash-feat-design.md"));
+        assert.strictEqual(artRes.status, 200);
+        assert.ok((await artRes.text()).includes("# Design Doc"));
+
+        // Path traversal outside .ai-sdlc/ must be blocked.
+        const badRes = await fetch(base + "/api/artifact?path=" + encodeURIComponent("../outside.txt"));
+        assert.strictEqual(badRes.status, 404);
+
+        clearTimeout(timer);
+        proc.kill();
+        process.exit(0);
+      } catch (e) {
+        console.error(e);
+        clearTimeout(timer);
+        proc.kill();
+        process.exit(1);
+      }
+    });
+  ' "$dash_js" "$dir"; then
+    fail "dashboard HTTP checks failed"; ok=0
+  fi
+
+  # Doctor reports workflow_dashboard_ready.
+  bash "$REPO/scripts/doctor.sh" --project-only | grep -q 'workflow_dashboard_ready' || { fail "doctor missing workflow_dashboard_ready"; ok=0; }
+
+  [ "$ok" = 1 ] && pass
+}
+
+check_config_file() {
+  local dir ok=1 wf_js="$REPO/scripts/workflow.mjs"
+  dir=$(mkfixture config-test)
+  git -C "$dir" config user.email "test@example.com"
+  git -C "$dir" config user.name "Test"
+  echo "init" >"$dir/README.md"
+  git -C "$dir" add README.md
+  git -C "$dir" commit -qm "initial"
+  git -C "$dir" branch -M develop
+
+  (cd "$dir" && bash "$REPO/scripts/init.sh" --yes --template generic >/dev/null 2>&1) || { fail "init.sh failed"; return; }
+  [ -f "$dir/.ai-sdlc/config.json" ] || { fail "config.json not created"; return; }
+  grep -q '"baseBranch": "develop"' "$dir/.ai-sdlc/config.json" || { fail "config.json did not detect develop branch"; ok=0; }
+
+  # Customize config.json and ensure init --update preserves it.
+  cat >"$dir/.ai-sdlc/config.json" <<'JSON'
+{
+  "baseBranch": "develop",
+  "branchPrefix": "task/",
+  "useWorktree": true,
+  "defaultWorkflow": "quick-fix",
+  "dashboardPort": 4567
+}
+JSON
+  (cd "$dir" && bash "$REPO/scripts/init.sh" --update --yes >/dev/null 2>&1) || { fail "init --update failed"; ok=0; }
+  grep -q '"branchPrefix": "task/"' "$dir/.ai-sdlc/config.json" || { fail "init --update overwrote config.json"; ok=0; }
+
+  # workflow.mjs reads defaultWorkflow, useWorktree, baseBranch, and branchPrefix automatically.
+  local out
+  out=$(node "$wf_js" init --name cfg-run --feature fix-x --project "$dir" 2>&1) || { fail "workflow init using config failed: $out"; ok=0; }
+  grep -q '"workflow": "quick-fix"' <<<"$out" || { fail "did not use defaultWorkflow from config"; ok=0; }
+  grep -q '"branch": "task/fix-x"' <<<"$out" || { fail "did not use branchPrefix from config"; ok=0; }
+  grep -q '"baseBranch": "develop"' <<<"$out" || { fail "did not use baseBranch from config"; ok=0; }
+  [ -d "$dir/.ai-sdlc/worktrees/cfg-run" ] || { fail "did not create worktree from config.useWorktree"; ok=0; }
+
+  # doctor reports PASS config_present.
+  (cd "$dir" && bash "$REPO/scripts/doctor.sh" --project-only) | grep -q 'PASS config_present' || { fail "doctor missing PASS config_present"; ok=0; }
+
+  node "$wf_js" cleanup --run cfg-run --project "$dir" >/dev/null 2>&1 || true
+  [ "$ok" = 1 ] && pass
+}
+
 # ---- runner (keep last) ----
 ONLY=""
 if [ "${1:-}" = "--only" ]; then ONLY="${2:-}"; fi
