@@ -1,4 +1,4 @@
-<!-- ai-sdlc lifecycle rules v1.9.1 -->
+<!-- ai-sdlc lifecycle rules v1.9.2 -->
 # Ai-SDLC lifecycle rules
 
 These rules govern every feature built with the `sdlc-lifecycle` skill. They take precedence over the superpowers

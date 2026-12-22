@@ -53,7 +53,7 @@ case "$CMD" in
         FILTERED+=("$arg")
       fi
     done
-    exec bash "$PLUGIN_DIR/scripts/dashboard.sh" "${OPEN_FLAG[@]}" "${FILTERED[@]}"
+    exec bash "$PLUGIN_DIR/scripts/dashboard.sh" ${OPEN_FLAG[@]+"${OPEN_FLAG[@]}"} ${FILTERED[@]+"${FILTERED[@]}"}
     ;;
   setup)
     exec bash "$PLUGIN_DIR/scripts/init.sh" "$@"

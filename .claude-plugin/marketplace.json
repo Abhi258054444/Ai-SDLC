@@ -8,7 +8,7 @@
     {
       "name": "ai-sdlc",
       "description": "AI-native dev lifecycle: brainstorm, plan, implement with subagents, review and finish",
-      "version": "1.9.1",
+      "version": "1.9.2",
       "source": "./"
     },
     {

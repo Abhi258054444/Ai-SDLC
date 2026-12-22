@@ -1,6 +1,6 @@
 {
   "name": "ai-sdlc",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "description": "AI-native dev lifecycle skills for Claude Code, OpenCode, Antigravity and Codex",
   "type": "module",
   "main": ".opencode/plugins/ai-sdlc.js",
