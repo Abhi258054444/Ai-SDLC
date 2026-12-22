@@ -15,14 +15,19 @@ each tool, and how skill names, subagents and todo lists map per tool: `referenc
 `references/lifecycle-rules.md` (its source), written by `init`. The rules take precedence over the superpowers
 skills. Read the project copy before step 1; do not restate the rules, follow them. Rule numbers below refer to it.
 
-Argument: `resume`, `init`, `doctor`, `learn` or `fix` → that mode. Anything else → `start`; the argument is the feature request.
+Argument: `resume`, `init`, `doctor`, `learn`, `fix`, `dashboard`, `status`, `quick-fix`, `qa-only`, or `run` → that mode. Anything else → `start`; the argument is the feature request.
 
-## Step tracker & custom workflows
+## Step tracker & IDE shortcuts
 
-For strict step-by-step tracking (works in all four tools), use `node <plugin>/scripts/workflow.mjs` with built-in
-workflows (`full-feature`, `quick-fix`, `qa-only`) or project-custom ones in `.ai-sdlc/workflows/*.json`:
-`init <workflow> --name <run> --feature <slug>`, then loop `next --run <run>` → do the one returned step →
-`done <step-id> --run <run> --summary "..."` until `kind: "finished"`. See `references/workflows.md`.
+Use the short `ai-sdlc` command when it is on `PATH` (installed by `scripts/install.sh`); otherwise fall back to `node <plugin>/scripts/workflow.mjs` / `bash <plugin>/scripts/dashboard.sh`. The user never needs to type paths.
+
+- `sdlc-lifecycle dashboard` → run `ai-sdlc dashboard` (or `bash <plugin>/scripts/dashboard.sh --open`).
+- `sdlc-lifecycle status [<run>]` → run `ai-sdlc status --run <run>` (if omitted, list runs in `.ai-sdlc/runs/`).
+- `sdlc-lifecycle quick-fix <bug>` → start the `quick-fix` workflow via the step tracker strictly in order.
+- `sdlc-lifecycle qa-only [<feature>]` → start the `qa-only` workflow via the step tracker strictly in order.
+- `sdlc-lifecycle run <workflow> <feature>` → start any built-in (`full-feature`, `quick-fix`, `qa-only`) or custom (`.ai-sdlc/workflows/*.json`) workflow strictly in order.
+
+For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` (auto-opens the live dashboard unless `--no-dashboard`), then strictly loop `ai-sdlc next --run <run>` → do the **one** returned step → `ai-sdlc done <step-id> --run <run> --summary "..."` until `kind: "finished"`. See `references/workflows.md`.
 
 ## Start checks (start and resume)
 

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Short terminal shortcut for Ai-SDLC (installed to ~/.local/bin/ai-sdlc by scripts/install.sh).
+# Zero external dependencies; forwards directly to the plugin scripts.
+set -euo pipefail
+
+# Resolve symlinks so PLUGIN_DIR always points to the real Ai-SDLC folder.
+SRC="${BASH_SOURCE[0]}"
+while [ -L "$SRC" ]; do
+  DIR="$(cd -P "$(dirname "$SRC")" && pwd)"
+  SRC="$(readlink "$SRC")"
+  [[ "$SRC" != /* ]] && SRC="$DIR/$SRC"
+done
+PLUGIN_DIR="$(cd -P "$(dirname "$SRC")/.." && pwd)"
+
+show_help() {
+  cat <<'EOF'
+Usage: ai-sdlc <command> [args...]
+
+Workflow commands (no long paths needed):
+  list                          List built-in and custom workflows
+  verify <workflow|file>        Validate a workflow JSON file
+  start <workflow> [args...]    Start a workflow run (alias: init)
+  next --run <name>             Show the one active step to do now
+  done <step> --run <name> ...  Mark the active step complete (checks proof)
+  status --run <name>           Show progress for a run
+  cleanup --run <name>          Remove an isolated worktree when finished
+
+Project & UI commands:
+  dashboard [args...]           Open the live project dashboard in your browser
+  setup [args...]               Set up .ai-sdlc/ and config.json in this project
+  doctor [args...]              Check project and tool setup
+  help                          Show this help message
+EOF
+}
+
+CMD="${1:-help}"
+[ "$#" -gt 0 ] && shift
+
+case "$CMD" in
+  list|verify|next|done|status|cleanup)
+    exec node "$PLUGIN_DIR/scripts/workflow.mjs" "$CMD" "$@"
+    ;;
+  start|init)
+    exec node "$PLUGIN_DIR/scripts/workflow.mjs" init "$@"
+    ;;
+  dashboard)
+    OPEN_FLAG=(--open)
+    FILTERED=()
+    for arg in "$@"; do
+      if [ "$arg" = "--no-open" ]; then
+        OPEN_FLAG=()
+      else
+        FILTERED+=("$arg")
+      fi
+    done
+    exec bash "$PLUGIN_DIR/scripts/dashboard.sh" "${OPEN_FLAG[@]}" "${FILTERED[@]}"
+    ;;
+  setup)
+    exec bash "$PLUGIN_DIR/scripts/init.sh" "$@"
+    ;;
+  doctor)
+    exec bash "$PLUGIN_DIR/scripts/doctor.sh" "$@"
+    ;;
+  help|-h|--help)
+    show_help
+    ;;
+  *)
+    echo "error: unknown command '$CMD'" >&2
+    show_help >&2
+    exit 2
+    ;;
+esac

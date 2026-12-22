@@ -2,8 +2,9 @@
 // Stateless workflow step tracker for Ai-SDLC (inspired by yok's init/next/done model).
 // Zero external dependencies; uses append-only JSONL events in <project>/.ai-sdlc/runs/<name>/events.jsonl.
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -328,7 +329,44 @@ function cmdVerify(positionals, flags) {
   printJson({ ok: true, name: result.workflow.name, steps: result.workflow.steps.length, path: filePath });
 }
 
-function cmdInit(positionals, flags) {
+function isDashboardRunning(port) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/api/runs', timeout: 250 }, (res) => {
+      res.resume();
+      resolve(res.statusCode >= 200 && res.statusCode < 500);
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function maybeStartDashboard(projectDir, config, flags) {
+  if (flags['no-dashboard'] || process.env.AI_SDLC_NO_DASHBOARD === '1' || config.autoOpenDashboard === false) {
+    return null;
+  }
+  const dashboardScript = path.join(HERE, 'dashboard.mjs');
+  if (!fs.existsSync(dashboardScript)) return null;
+  const rawPort = flags.port !== undefined ? Number(flags.port) : Number(config.dashboardPort || 4321);
+  const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort < 65536 ? rawPort : 4321;
+  const url = `http://127.0.0.1:${port}`;
+  const alreadyUp = await isDashboardRunning(port);
+  if (!alreadyUp) {
+    try {
+      spawn(process.execPath, [dashboardScript, '--port', String(port), '--project', projectDir, '--open'], {
+        detached: true,
+        stdio: 'ignore',
+      }).unref();
+    } catch {
+      return null;
+    }
+  }
+  return url;
+}
+
+async function cmdInit(positionals, flags) {
   const projectDir = resolveProjectDir(flags.project);
   const config = loadProjectConfig(projectDir);
   const target = positionals[0] || config.defaultWorkflow || 'full-feature';
@@ -400,14 +438,17 @@ function cmdInit(positionals, flags) {
     baseBranch,
   });
 
+  const dashboardUrl = await maybeStartDashboard(projectDir, config, flags);
+
   printJson({
     ok: true,
     run: runName,
     workflow: check.workflow.name,
     eventsFile: file,
     ...(worktreePath ? { worktreePath, branch, baseBranch } : {}),
+    ...(dashboardUrl ? { dashboardUrl } : {}),
     totalSteps: check.workflow.steps.length,
-    nextCmd: `node ${path.relative(projectDir, fileURLToPath(import.meta.url))} next --run ${runName}`,
+    nextCmd: `ai-sdlc next --run ${runName}`,
   });
 }
 
@@ -646,13 +687,13 @@ function cmdCleanup(flags) {
   printJson({ ok: true, run: runName, removed: true, worktreePath: state.worktreePath, branch: state.branch });
 }
 
-function main() {
+async function main() {
   const { positionals, flags } = parseArgs(process.argv.slice(2));
   const cmd = positionals.shift();
   switch (cmd) {
     case 'list': return cmdList(flags);
     case 'verify': return cmdVerify(positionals, flags);
-    case 'init': return cmdInit(positionals, flags);
+    case 'init': return await cmdInit(positionals, flags);
     case 'next': return cmdNext(flags);
     case 'done': return cmdDone(positionals, flags);
     case 'status': return cmdStatus(flags);

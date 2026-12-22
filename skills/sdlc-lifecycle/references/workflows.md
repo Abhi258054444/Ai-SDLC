@@ -1,6 +1,18 @@
 # Workflow Runner & Custom Workflows
 
-`Ai-SDLC` includes a simple step tracker (`scripts/workflow.mjs`) modeled after `yok`'s `init` → `next` → `done` pattern. It works in **Claude Code, OpenCode, Antigravity, and Codex** with no background server and no extra dependencies.
+`Ai-SDLC` includes a simple step tracker modeled after `yok`'s `init` → `next` → `done` pattern. It works in **Claude Code, OpenCode, Antigravity, and Codex** with no background server and no extra dependencies.
+
+`scripts/install.sh` installs a short **`ai-sdlc`** command at `~/.local/bin/ai-sdlc` so you never have to type `node`, `bash`, or plugin folder paths. (If `ai-sdlc` is not installed yet, you can still use `node <plugin>/scripts/workflow.mjs` directly.)
+
+## IDE Chat Shortcuts (No Paths Needed)
+
+| Say in IDE chat | What happens |
+|---|---|
+| `sdlc-lifecycle quick-fix <bug>` | Runs the `quick-fix` workflow strictly in order |
+| `sdlc-lifecycle qa-only` | Runs the `qa-only` workflow and builds the HTML report |
+| `sdlc-lifecycle run <workflow> <feature>` | Runs any built-in or custom workflow strictly in order |
+| `sdlc-lifecycle dashboard` | Opens the live project dashboard |
+| `sdlc-lifecycle status` | Shows progress for your run |
 
 ## Built-in Workflows
 
@@ -13,7 +25,7 @@
 List everything available (including your project's custom workflows):
 
 ```bash
-node <plugin>/scripts/workflow.mjs list
+ai-sdlc list
 ```
 
 ## One Folder: `.ai-sdlc/`
@@ -33,41 +45,41 @@ Everything the workflow runner creates stays inside **`.ai-sdlc/`** — no scatt
 
 ## How the Step Tracker Keeps Runs on Track
 
-1. **Start a run:**
+1. **Start a run (auto-opens the dashboard unless `--no-dashboard`):**
    ```bash
-   node <plugin>/scripts/workflow.mjs init full-feature --name my-feature --feature my-feature
+   ai-sdlc start full-feature --name my-feature --feature my-feature
    ```
    Creates `.ai-sdlc/runs/my-feature/events.jsonl` to record every step.
 2. **Ask for the next step:**
    ```bash
-   node <plugin>/scripts/workflow.mjs next --run my-feature
+   ai-sdlc next --run my-feature
    ```
    Prints the **one** step to do right now (with its title, instructions, required files, and exact `done` command).
 3. **Complete the step (proof is checked automatically):**
    ```bash
-   node <plugin>/scripts/workflow.mjs done <step-id> --run my-feature --summary "Done."
+   ai-sdlc done <step-id> --run my-feature --summary "Done."
    ```
    - Cannot skip ahead — `done` refuses steps that are not active.
    - If a step lists `requireFiles` or `verifyCmd`, `done` **fails** until those files exist and the check passes.
    - For retry loops (`maxRounds > 1`), pass `--status fail` to send the workflow into the next round.
 4. **Check progress anytime:**
    ```bash
-   node <plugin>/scripts/workflow.mjs status --run my-feature
+   ai-sdlc status --run my-feature
    ```
 
 ## Isolated Worktrees (Like `yok`)
 
-Pass `--worktree` to `init` so the run works in its own git branch inside `.ai-sdlc/worktrees/<run-name>/` without touching your main folder:
+Pass `--worktree` to `start` so the run works in its own git branch inside `.ai-sdlc/worktrees/<run-name>/` without touching your main folder:
 
 ```bash
-node <plugin>/scripts/workflow.mjs init full-feature --name my-feature --feature my-feature --worktree
+ai-sdlc start full-feature --name my-feature --feature my-feature --worktree
 ```
 
 - Every `next` reply includes `worktreePath`, `branch`, and `baseBranch`.
 - `requireFiles` and `verifyCmd` are checked inside the worktree automatically.
 - When you are done with the run, remove the worktree safely with:
   ```bash
-  node <plugin>/scripts/workflow.mjs cleanup --run my-feature
+  ai-sdlc cleanup --run my-feature
   ```
 
 ## Safe Compact Steps (No Quality Loss)
@@ -84,12 +96,14 @@ Each compact step saves a short handoff note inside `.ai-sdlc/runs/<run-name>/ha
 See all tasks/runs, which stage is running, live elapsed time per stage, total time, and preview all artifacts inside `.ai-sdlc/` (design doc, plan, handoff notes, test cases, QA report, screenshots, and logs):
 
 ```bash
-bash <plugin>/scripts/dashboard.sh --open
+ai-sdlc dashboard
 ```
 
 Options:
 - `--port 4321` — pick a different local port
 - `--project <dir>` — point at another project folder
+- `--no-open` — start the server without opening the browser tab
+- Starting a run with `ai-sdlc start` automatically starts and opens the dashboard unless you pass `--no-dashboard` (or set `"autoOpenDashboard": false` in `.ai-sdlc/config.json`)
 - Runs strictly on `127.0.0.1` and only serves files inside `.ai-sdlc/`
 
 ## Create Your Own Custom Workflow (3 Steps)
@@ -98,7 +112,7 @@ Options:
 2. Edit `name`, `description`, and `steps` (each step supports `id`, `title`, `instructions`, and optional `type` (`"step"` or `"compact"`), `keep`, `dependsOn`, `requireFiles`, `verifyCmd`, `maxRounds`, `allowFailure`).
 3. Validate it:
    ```bash
-   node <plugin>/scripts/workflow.mjs verify .ai-sdlc/workflows/my-workflow.json
+   ai-sdlc verify .ai-sdlc/workflows/my-workflow.json
    ```
 
 If a project workflow has the same `name` as a built-in one, the project copy wins automatically.

@@ -1,7 +1,7 @@
 {
   "name": "ai-sdlc",
   "displayName": "AI SDLC",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "AI-native dev lifecycle: brainstorm, plan, implement with subagents, review and finish",
   "category": "Developer Tools",
   "keywords": [

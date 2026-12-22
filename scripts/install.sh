@@ -368,6 +368,28 @@ install_codex() {
   return 0
 }
 
+install_cli() {
+  local bin_dir="$HOME/.local/bin"
+  local link_path="$bin_dir/ai-sdlc"
+  local target="$PLUGIN_DIR/scripts/ai-sdlc"
+  echo "== CLI shortcut"
+  if [ "$DRY_RUN" = 0 ] && [ -L "$link_path" ] && [ "$(readlink "$link_path")" = "$target" ] && [ -x "$target" ]; then
+    skip "cli shortcut ai-sdlc"
+  else
+    [ "$DRY_RUN" = 1 ] || mkdir -p "$bin_dir"
+    step "cli shortcut ai-sdlc" "link short 'ai-sdlc' command at $link_path" ln ln -sf "$target" "$link_path" || {
+      return 1
+    }
+  fi
+  if [ "$DRY_RUN" = 0 ]; then
+    case ":$PATH:" in
+      *":$bin_dir:"*) ;;
+      *) echo "note: add '$bin_dir' to your PATH to run 'ai-sdlc' from anywhere" ;;
+    esac
+  fi
+  return 0
+}
+
 [ "$DRY_RUN" = 1 ] && echo "dry run: printing commands only, nothing is changed"
 if [ "$TARGET" = all ]; then TOOLS="claude opencode antigravity codex"; else TOOLS="$TARGET"; fi
 for t in $TOOLS; do
@@ -378,6 +400,9 @@ for t in $TOOLS; do
     echo "stopped $t: remaining steps for $t not run"
   fi
 done
+if [ "$FAILED" = 0 ]; then
+  install_cli || true
+fi
 if [ "$FAILED" = 0 ]; then
   [ "$DRY_RUN" = 1 ] || echo "done; check with: $PLUGIN_DIR/scripts/doctor.sh --tool <name> (run inside a project)"
   exit 0

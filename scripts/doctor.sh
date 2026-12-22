@@ -154,12 +154,20 @@ fi
 
 if [ -f "$PLUGIN_DIR/scripts/workflow.mjs" ] && [ -f "$PLUGIN_DIR/scripts/dashboard.mjs" ] && [ -f "$PLUGIN_DIR/scripts/dashboard.sh" ]; then
   if command -v node >/dev/null 2>&1; then
-    report PASS workflow_dashboard_ready "workflow tracker and dashboard ready (run scripts/dashboard.sh --open)"
+    report PASS workflow_dashboard_ready "workflow tracker and dashboard ready (run ai-sdlc dashboard)"
   else
     report INFO workflow_dashboard_ready "scripts present, install node to run workflow tracker and dashboard"
   fi
 else
   report FAIL workflow_dashboard_ready "missing workflow.mjs, dashboard.mjs, or dashboard.sh in $PLUGIN_DIR/scripts"
+fi
+
+if command -v ai-sdlc >/dev/null 2>&1; then
+  report PASS ai_sdlc_cli "$(command -v ai-sdlc)"
+elif [ -x "$HOME/.local/bin/ai-sdlc" ]; then
+  report INFO ai_sdlc_cli "installed at $HOME/.local/bin/ai-sdlc (add ~/.local/bin to PATH)"
+else
+  report INFO ai_sdlc_cli "not installed yet (run scripts/install.sh to add the short 'ai-sdlc' command)"
 fi
 
 if [ "$PROJECT_ONLY" = 1 ]; then
