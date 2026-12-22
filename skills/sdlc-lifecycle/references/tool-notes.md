@@ -55,9 +55,14 @@ Superpowers 7.0.2 maps its actions per tool; use its mapping rather than a copy 
   steps finish; `manage_task` is for background processes, not todos. Details: superpowers
   `skills/using-superpowers/references/antigravity-tools.md`.
 - **Codex**: requires `[features] multi_agent = true` in `~/.codex/config.toml` for subagent dispatch.
-  Spawn isolated children with `spawn_agent {fork_turns: "none"}` (setting `model` and `reasoning_effort`
-  explicitly), resume implementers with `followup_task`, and wait in bounded stretches (`wait_agent`
-  300000–600000 ms). No todo tool: track the plan in the ledger markdown file. If running in a detached-HEAD
+  Spawn **every** subagent (including `qa_author`, implementers, reviewers, QA runner, and debug agents) with
+  `spawn_agent {fork_turns: "none"}` (setting `model` and `reasoning_effort` explicitly) so zero parent history
+  or images leak into child contexts. Resume implementers with `followup_task`. Wait in long bounded stretches
+  (`wait_agent` **300000–600000 ms** — never short 50s polling loops, which re-bill the entire parent context on
+  every poll). At every `type: "compact"` step (`compact-after-plan`, `compact-after-implement`,
+  `compact-after-review`), write `handoff-*.md` and trigger actual context compaction or instruct the user to
+  start/resume a fresh phase session reading only that handoff note—do **not** continue building in a 100K+
+  context window. No todo tool: track the plan in the ledger markdown file. If running in a detached-HEAD
   Codex App worktree where branch/push is blocked, commit locally and note it for handoff. Details: superpowers
   `skills/using-superpowers/references/codex-tools.md`.
 

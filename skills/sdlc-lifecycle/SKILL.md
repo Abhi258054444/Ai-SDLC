@@ -45,11 +45,8 @@ For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` 
      update the ai-sdlc plugin in this tool, and continue.
    - Any other FAIL → stop, explain it as in `doctor` below.
    - INFO lines (e.g. `adb`/`emulator` not found, `TODO(user):` count) do not stop the run; note them.
-2. **Project files.** Read `.ai-sdlc/lifecycle-rules.md`, `.ai-sdlc/profile.md`, `.ai-sdlc/rules/code-practices.md`,
-   `.ai-sdlc/rules/figma-check.md`, `.ai-sdlc/rules/test-environment.md`, `.ai-sdlc/rules/qa-check.md` and
-   `.ai-sdlc/qa-cases.md` now; the rule-file paths go into every helper brief later (rule 7), and the `qa-check.md`
-   and `qa-cases.md` paths into the QA briefs (rule 13). A `TODO(user):` that the feature needs is asked before the design gate, never guessed.
-   For an Android project also read `<plugin>/reference/android-architecture.md`.
+2. **Project files (role-scoped reads).** Read `.ai-sdlc/lifecycle-rules.md` and `.ai-sdlc/profile.md` first, plus only the rule files needed for the current phase (`.ai-sdlc/rules/code-practices.md` and `.ai-sdlc/rules/figma-check.md` during design/plan; `.ai-sdlc/rules/test-environment.md`, `.ai-sdlc/rules/qa-check.md`, and `.ai-sdlc/qa-cases.md` during QA planning/execution). Pass **paths and concise role-scoped checklists** into every helper brief later (rule 7)—never dump all 53 KB of docs into every subagent. A `TODO(user):` that the feature needs is asked before the design gate, never guessed.
+   For an Android project also read `<plugin>/reference/android-architecture.md` when designing or planning.
 
 ## start
 
@@ -58,7 +55,7 @@ For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` 
    is not on `PATH`). Do **not** pass `--no-dashboard` unless the user explicitly asks. This creates
    `.ai-sdlc/runs/<short-topic>/events.jsonl`, creates an isolated worktree at `.ai-sdlc/worktrees/<short-topic>`
    on `feature/<short-topic>` (when `useWorktree: true`, the default), and automatically launches and opens the live
-   dashboard. If `worktreePath` is returned, perform all file edits, builds, and git commits inside `worktreePath`.
+   dashboard. If `worktreePath` is returned, perform **all** file edits, builds, git commits, **and** `.ai-sdlc/` writes (`specs/`, `plans/`, `qa/`, `runs/progress.md`, `runs/handoff-*.md`) directly inside `worktreePath`—never write specs/plans/QA files to the main repo or mirror-copy them with `cp` (`events.jsonl` stays managed by `ai-sdlc`).
    Then drive the run strictly via `ai-sdlc next --run <short-topic>` and `ai-sdlc done <step-id> --run <short-topic> --summary "..."`
    (never skip `done` or only check `status`). All artifacts live inside `.ai-sdlc/` (`specs/`, `plans/`, `qa/`, `runs/`).
 4. **Clean project check** (rule 12). When running in an isolated worktree (`worktreePath` set), the worktree is already clean from `baseBranch` — verify it and continue. When running in-place (`useWorktree: false`), run `git status --porcelain --untracked-files=no`. If it prints anything, call `ai-sdlc wait clean-and-branch --run <short-topic> --question "..." --options "Build on top,Commit first,Separate worktree"`, show the list (and untracked files for information only), and wait for the user's choice; never stash, discard or mix silently:
@@ -74,12 +71,13 @@ For every tracked run: `ai-sdlc start <workflow> --name <run> --feature <slug>` 
       section/frame to a screen (rule 4). Never suggest or fall back to a different Figma connector; if `figma-bridge` tools
       are missing, tell the user to run `scripts/install.sh` for this tool and restart it. Phrase every question in plain
       product/UI words. The design adds the Testable behaviours section (rule 13). Before asking for Gate 1 approval (or any clarifying question), run `ai-sdlc wait design --run <short-topic> --question "Approve design doc for <feature>?" --options "Approve,Request changes" --artifact "specs/<feature>-design.md"` so the dashboard alerts the user. After Gate 1 approval (via chat or dashboard), run `ai-sdlc done design --run <short-topic> --summary "..."`.
-   2. superpowers:writing-plans (saving to `.ai-sdlc/plans/<feature>.md`), then the QA-author dispatch (rule 13, saving to `.ai-sdlc/qa/<feature>/test-cases.md`); gate 2: run `ai-sdlc wait plan-and-tests --run <short-topic> --question "Approve implementation plan and QA test cases?" --options "Approve,Request changes" --artifact "plans/<feature>.md"` and present plan and test cases together for Gate 2 approval. Every UI task gets a visual-check step (rule 5). Execution method: subagent-driven,
+   2. superpowers:writing-plans (saving to `.ai-sdlc/plans/<feature>.md`), then the **isolated** QA-author dispatch (rule 13, always zero inherited history / `fork_turns: "none"` in Codex, saving to `.ai-sdlc/qa/<feature>/test-cases.md`); gate 2: run `ai-sdlc wait plan-and-tests --run <short-topic> --question "Approve implementation plan and QA test cases?" --options "Approve,Request changes" --artifact "plans/<feature>.md"` and present plan and test cases together for Gate 2 approval. Every UI task gets a visual-check step (rule 5). Execution method: subagent-driven,
       unless the user chose otherwise. After Gate 2 approval, run `ai-sdlc done plan-and-tests --run <short-topic> --summary "..."`.
-   3. superpowers:subagent-driven-development: no questions from here (rules 1–3, 6, 7). After its final review:
+   3. **Real compaction boundary (`compact-*` steps).** At every `type: "compact"` step (`compact-after-plan`, `compact-after-implement`, `compact-after-review`), write the concise handoff note to `.ai-sdlc/runs/<short-topic>/handoff-*.md`, mark the step done, and **actually compact or start a fresh phase session** reading only that handoff note. Never mark a `compact-*` step done and continue in the same bloated context window.
+   4. superpowers:subagent-driven-development: no questions from here (rules 1–3, 6, 7). Wait for subagents with long timeouts or completion notifications (never short polling loops). Inspect each final `[Figma | App]` screenshot pair once after the UI subagent finishes (never mid-build). Keep the controller out of inline `gradle`/`adb` debugging while a subagent is already running it. After its final review:
       the QA stage and fix loop (rules 13–14), then the report (`bash <plugin>/scripts/qa-report.sh
       .ai-sdlc/qa/<feature>`).
-   4. superpowers:finishing-a-development-branch: the ending in rule 8.
+   5. superpowers:finishing-a-development-branch: the ending in rule 8.
 
 ## resume
 

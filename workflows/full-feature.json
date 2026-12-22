@@ -18,7 +18,7 @@
       "title": "Design doc (Gate 1)",
       "dependsOn": ["clean-and-branch"],
       "requireFiles": [".ai-sdlc/specs/{feature}-design.md"],
-      "instructions": "Run superpowers:brainstorming under rules 1 and 4 and save the design doc to .ai-sdlc/specs/{feature}-design.md. If a Figma link is provided, use the figma-bridge MCP (never another Figma connector) to export the full-board Figma overview and add a Testable behaviours section (rule 13). When ready for Gate 1 approval (or asking a clarifying question), run ai-sdlc wait design --run {run} --question \"...\" --options \"Approve,Request changes\" --artifact \"specs/{feature}-design.md\" and wait for user approval before proceeding."
+      "instructions": "Run superpowers:brainstorming under rules 1 and 4 and save the design doc directly to worktreePath/.ai-sdlc/specs/{feature}-design.md when worktreePath is active (otherwise .ai-sdlc/specs/{feature}-design.md). Never write to the main repo and mirror-copy with cp. If a Figma link is provided, use the figma-bridge MCP (never another Figma connector) to export the full-board Figma overview and add a Testable behaviours section (rule 13). When ready for Gate 1 approval (or asking a clarifying question), run ai-sdlc wait design --run {run} --question \"...\" --options \"Approve,Request changes\" --artifact \"specs/{feature}-design.md\" and wait for user approval before proceeding."
     },
     {
       "id": "plan-and-tests",
@@ -28,7 +28,7 @@
         ".ai-sdlc/plans/{feature}.md",
         ".ai-sdlc/qa/{feature}/test-cases.md"
       ],
-      "instructions": "Run superpowers:writing-plans (visual-check steps on UI tasks, rule 5) saving to .ai-sdlc/plans/{feature}.md, then dispatch the QA-author agent to write .ai-sdlc/qa/{feature}/test-cases.md. Run ai-sdlc wait plan-and-tests --run {run} --question \"Approve implementation plan and QA test cases?\" --options \"Approve,Request changes\" --artifact \"plans/{feature}.md\" and present plan and test cases together for Gate 2 approval."
+      "instructions": "Run superpowers:writing-plans (visual-check steps on UI tasks, rule 5) saving directly inside worktreePath/.ai-sdlc/plans/{feature}.md when active, then dispatch an isolated QA-author agent (zero inherited history; fork_turns: \"none\" in Codex) to write .ai-sdlc/qa/{feature}/test-cases.md inside the same worktree. Run ai-sdlc wait plan-and-tests --run {run} --question \"Approve implementation plan and QA test cases?\" --options \"Approve,Request changes\" --artifact \"plans/{feature}.md\" and present plan and test cases together for Gate 2 approval."
     },
     {
       "id": "compact-after-plan",
@@ -42,13 +42,13 @@
         "Base branch, feature branch, and any pre-existing dirty file paths",
         "Figma frame map and token/geometry contract for touched screens"
       ],
-      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-plan.md, then compact/summarize the conversation before starting implementation so the build runs with clean context and zero lost decisions."
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-plan.md (inside worktreePath when active), mark this step done, and then ACTUALLY compact the conversation or start a fresh phase session reading only handoff-after-plan.md (do NOT continue implementation inside a 100K+ planning context window)."
     },
     {
       "id": "implement",
       "title": "Build all tasks (subagent-driven)",
       "dependsOn": ["compact-after-plan"],
-      "instructions": "Run superpowers:subagent-driven-development with rule files in every brief (rule 7). Open every Figma/app screenshot pair yourself before marking UI tasks complete (rule 6). Do not ask mid-run questions (rule 1)."
+      "instructions": "Run superpowers:subagent-driven-development with role-scoped rule checklists/paths in every brief (rule 7 — never dump full 53 KB docs into every agent). Spawn every child isolated (fork_turns: \"none\" in Codex) and wait with long timeouts/completion notifications (300000-600000 ms, never short polling loops). Open each final Figma/app screenshot pair yourself ONCE after the UI subagent finishes (rule 6 — never call view_image in loops mid-build). Keep the controller out of inline gradle/adb debugging while a subagent is running it. Do not ask mid-run questions (rule 1)."
     },
     {
       "id": "compact-after-implement",
@@ -61,7 +61,7 @@
         "Summary of implemented tasks and touched files",
         "Visual-check outcomes and any parked blockers"
       ],
-      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-implement.md, then compact/summarize the conversation before running the final review."
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-implement.md (inside worktreePath when active), mark this step done, and ACTUALLY compact the conversation or start a fresh phase session before running the final review."
     },
     {
       "id": "final-review",
@@ -80,7 +80,7 @@
         "Feature branch and test cases path (.ai-sdlc/qa/{feature}/test-cases.md)",
         "Device/account setup notes and parked blockers"
       ],
-      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-review.md, then compact/summarize the conversation before starting the emulator QA loop."
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-review.md (inside worktreePath when active), mark this step done, and ACTUALLY compact the conversation or start a fresh phase session before starting the emulator QA loop."
     },
     {
       "id": "qa-loop",

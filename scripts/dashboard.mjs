@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local live dashboard for Ai-SDLC (single project, live runs, gate decisions, and embedded PTY terminal).
+// Local live dashboard for Ai-SDLC (single project, live runs, gate decisions, visual guide, and embedded PTY terminal).
 // Reads <project>/.ai-sdlc/runs/*/events.jsonl (and active worktrees) and serves artifacts strictly inside .ai-sdlc/.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -20,7 +20,7 @@ function resolveModulesRoot() {
     if (fs.existsSync(cliLink)) {
       candidates.push(path.resolve(path.dirname(fs.realpathSync(cliLink)), '..'));
     }
-  } catch { }
+  } catch {}
   for (const dir of candidates) {
     if (dir && fs.existsSync(path.join(dir, 'node_modules', 'node-pty'))) {
       return dir;
@@ -405,6 +405,7 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
       if (f.path === `plans/${planName}`) return true;
       return false;
     })
+    .sort((a, b) => a.path.localeCompare(b.path))
     .map((f) => ({ ...f, category: classifyArtifact(f.path) }));
 
   return {
@@ -442,6 +443,7 @@ function collectDashboardData(projectDir) {
 
   const sharedArtifacts = listFilesRecursive(aiDir, aiDir, 3)
     .filter((f) => !f.path.startsWith('worktrees/'))
+    .sort((a, b) => a.path.localeCompare(b.path))
     .map((f) => ({ ...f, category: classifyArtifact(f.path) }));
 
   const waitingCount = runs.filter((r) => r.status === 'waiting').length;
@@ -576,14 +578,173 @@ function attachWsDecoder(socket, onMessage, onClose) {
   socket.on('error', onClose);
 }
 
+function walkJsonlFiles(dir, out = [], depth = 0, maxDepth = 4) {
+  if (depth > maxDepth || !fs.existsSync(dir)) return out;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkJsonlFiles(full, out, depth + 1, maxDepth);
+    else if (entry.isFile() && entry.name.endsWith('.jsonl')) out.push(full);
+  }
+  return out;
+}
+
+function cleanUserText(raw) {
+  return String(raw || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function listCliSessions(projectDir) {
+  const home = process.env.HOME || '';
+  const projNorm = path.resolve(projectDir);
+  const byId = new Map();
+
+  // 1. Codex sessions (~/.codex/sessions/YYYY/MM/DD/*.jsonl)
+  const codexDir = path.join(home, '.codex', 'sessions');
+  for (const file of walkJsonlFiles(codexDir, [], 0, 4)) {
+    let stat;
+    try { stat = fs.statSync(file); } catch { continue; }
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    let id = null;
+    let cwd = null;
+    let startedAt = null;
+    let title = '';
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let ev;
+      try { ev = JSON.parse(line); } catch { continue; }
+      if (ev.type === 'session_meta' && ev.payload) {
+        id = ev.payload.id || id;
+        cwd = ev.payload.cwd || cwd;
+        startedAt = ev.timestamp || startedAt;
+      } else if (ev.type === 'response_item' && ev.payload && ev.payload.type === 'message' && ev.payload.role === 'user' && !title) {
+        const txt = (ev.payload.content || []).map((c) => (c && typeof c === 'object' ? c.text || '' : '')).join(' ');
+        if (txt.includes('AGENTS.md instructions') || txt.includes('<environment_context>')) continue;
+        const cleaned = cleanUserText(txt);
+        if (cleaned) title = cleaned.slice(0, 140);
+      }
+      if (id && cwd && title) break;
+    }
+    if (!id || !cwd || !cwd.startsWith(projNorm)) continue;
+    const prev = byId.get(`codex:${id}`);
+    const updatedAt = stat.mtime.toISOString();
+    if (!prev || updatedAt > prev.updatedAt) {
+      byId.set(`codex:${id}`, {
+        id,
+        tool: 'codex',
+        cwd,
+        title: title || prev?.title || 'Codex session',
+        startedAt: startedAt || updatedAt,
+        updatedAt,
+        size: stat.size,
+        file,
+      });
+    }
+  }
+
+  // 2. Claude Code sessions (~/.claude/projects/*/*.jsonl)
+  const claudeSlug = projNorm.replace(/[/_]/g, '-');
+  const claudeProjectsDir = path.join(home, '.claude', 'projects');
+  if (fs.existsSync(claudeProjectsDir)) {
+    for (const entry of fs.readdirSync(claudeProjectsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (!entry.name.includes(claudeSlug) && entry.name !== claudeSlug) continue;
+      for (const file of walkJsonlFiles(path.join(claudeProjectsDir, entry.name), [], 0, 1)) {
+        let stat;
+        try { stat = fs.statSync(file); } catch { continue; }
+        const id = path.basename(file, '.jsonl');
+        let raw = '';
+        try { raw = fs.readFileSync(file, 'utf8'); } catch { continue; }
+        let title = '';
+        let cwd = projNorm;
+        for (const line of raw.split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          let ev;
+          try { ev = JSON.parse(line); } catch { continue; }
+          if (ev.cwd && !cwd) cwd = ev.cwd;
+          if (ev.type === 'user' && ev.message && !title) {
+            const content = ev.message.content;
+            const txt = typeof content === 'string'
+              ? content
+              : Array.isArray(content) ? content.map((c) => c?.text || '').join(' ') : '';
+            const cleaned = cleanUserText(txt);
+            if (cleaned) title = cleaned.slice(0, 140);
+          }
+          if (title) break;
+        }
+        const updatedAt = stat.mtime.toISOString();
+        byId.set(`claude:${id}`, {
+          id,
+          tool: 'claude',
+          cwd,
+          title: title || 'Claude session',
+          startedAt: updatedAt,
+          updatedAt,
+          size: stat.size,
+          file,
+        });
+      }
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .slice(0, 40)
+    .map(({ file, ...rest }) => rest);
+}
+
+function readCliSessionMessages(projectDir, tool, sessionId) {
+  if (!isSafeName(sessionId)) return [];
+  const home = process.env.HOME || '';
+  const files = tool === 'claude'
+    ? walkJsonlFiles(path.join(home, '.claude', 'projects'), [], 0, 2).filter((f) => path.basename(f, '.jsonl') === sessionId)
+    : walkJsonlFiles(path.join(home, '.codex', 'sessions'), [], 0, 4).filter((f) => f.includes(sessionId));
+  if (files.length === 0) return [];
+  files.sort((a, b) => {
+    try { return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs; } catch { return 0; }
+  });
+  const file = files[0];
+  let raw = '';
+  try { raw = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  const messages = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let ev;
+    try { ev = JSON.parse(line); } catch { continue; }
+    if (tool === 'codex') {
+      if (ev.type === 'response_item' && ev.payload && ev.payload.type === 'message' && (ev.payload.role === 'user' || ev.payload.role === 'assistant')) {
+        const txt = (ev.payload.content || []).map((c) => (c && typeof c === 'object' ? c.text || '' : '')).join('\n').trim();
+        if (!txt || txt.includes('AGENTS.md instructions') || txt.includes('<environment_context>')) continue;
+        messages.push({ role: ev.payload.role, text: txt.slice(0, 4000), ts: ev.timestamp || null });
+      }
+    } else if (tool === 'claude') {
+      if ((ev.type === 'user' || ev.type === 'assistant') && ev.message) {
+        const c = ev.message.content;
+        const txt = typeof c === 'string'
+          ? c
+          : Array.isArray(c) ? c.filter((x) => x && x.type === 'text').map((x) => x.text || '').join('\n') : '';
+        if (txt.trim()) messages.push({ role: ev.type, text: txt.trim().slice(0, 4000), ts: ev.timestamp || null });
+      }
+    }
+  }
+  return messages.slice(-120);
+}
+
 function createTerminalSession(projectDir, aiDir, opts = {}) {
   if (!pty) {
     throw new Error('node-pty is not available. Run npm install in the Ai-SDLC plugin folder.');
   }
   const tool = ['codex', 'claude', 'opencode', 'zsh'].includes(opts.tool) ? opts.tool : 'zsh';
   const runName = opts.run && isSafeName(opts.run) ? opts.run : null;
+  const resumeSessionId = opts.resumeSessionId && isSafeName(opts.resumeSessionId) ? opts.resumeSessionId : null;
   let cwd = projectDir;
-  if (runName) {
+  if (opts.cwd && typeof opts.cwd === 'string' && fs.existsSync(opts.cwd) && path.resolve(opts.cwd).startsWith(path.resolve(projectDir))) {
+    cwd = path.resolve(opts.cwd);
+  } else if (runName) {
     const summary = buildRunSummary(projectDir, aiDir, runName);
     if (summary && summary.worktreePath && fs.existsSync(summary.worktreePath)) {
       cwd = summary.worktreePath;
@@ -591,9 +752,11 @@ function createTerminalSession(projectDir, aiDir, opts = {}) {
   }
   const shell = process.env.SHELL || '/bin/zsh';
   const cols = Number.isInteger(opts.cols) && opts.cols > 10 ? opts.cols : 100;
-  const rows = Number.isInteger(opts.rows) && opts.rows > 4 ? opts.rows : 24;
+  const rows = Number.isInteger(opts.rows) && opts.rows > 4 ? opts.rows : 30;
   const id = `term-${nextTermSeq++}`;
-  const label = runName ? `${tool} (${runName})` : tool;
+  const label = resumeSessionId
+    ? `${tool} · ${resumeSessionId.slice(0, 8)}`
+    : runName ? `${tool} · ${runName}` : tool;
 
   const term = pty.spawn(shell, ['-il'], {
     name: 'xterm-256color',
@@ -638,7 +801,13 @@ function createTerminalSession(projectDir, aiDir, opts = {}) {
   if (tool !== 'zsh') {
     setTimeout(() => {
       if (session.alive) {
-        term.write(`${tool}\r`);
+        if (tool === 'codex' && resumeSessionId) {
+          term.write(`codex resume ${resumeSessionId}\r`);
+        } else if (tool === 'claude' && resumeSessionId) {
+          term.write(`claude --resume ${resumeSessionId}\r`);
+        } else {
+          term.write(`${tool}\r`);
+        }
       }
     }, 250);
   }
@@ -670,53 +839,54 @@ function renderDashboardHtml() {
 <link rel="stylesheet" href="/vendor/xterm.css" />
 <style>
   :root {
-    --bg: #0a0a0c;
-    --surface: #111114;
-    --surface-hover: #18181d;
-    --surface-active: #1d1d24;
+    --bg: #09090b;
+    --surface: #111115;
+    --surface-2: #16161b;
+    --surface-hover: #1b1b22;
+    --surface-active: #22222b;
     --border: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.14);
-    --text: #ededf0;
-    --text-2: #a0a0ab;
-    --text-3: #6e6e7a;
-    --accent: #5e9cff;
-    --accent-soft: rgba(94, 156, 255, 0.12);
-    --ok: #34d399;
-    --ok-soft: rgba(52, 211, 153, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #f4f4f6;
+    --text-2: #a1a1ad;
+    --text-3: #6c6c78;
+    --accent: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.14);
+    --ok: #10b981;
+    --ok-soft: rgba(16, 185, 129, 0.14);
     --warn: #f59e0b;
-    --warn-soft: rgba(245, 158, 11, 0.14);
-    --bad: #f87171;
-    --bad-soft: rgba(248, 113, 113, 0.12);
+    --warn-soft: rgba(245, 158, 11, 0.16);
+    --bad: #ef4444;
+    --bad-soft: rgba(239, 68, 68, 0.14);
     --compact: #a78bfa;
-    --compact-soft: rgba(167, 139, 250, 0.12);
+    --compact-soft: rgba(167, 139, 250, 0.14);
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   }
   [data-theme="light"] {
-    --bg: #fafafa;
+    --bg: #f6f7f9;
     --surface: #ffffff;
-    --surface-hover: #f3f3f5;
-    --surface-active: #ececf0;
-    --border: rgba(0, 0, 0, 0.08);
-    --border-strong: rgba(0, 0, 0, 0.15);
-    --text: #141418;
-    --text-2: #52525e;
-    --text-3: #858594;
+    --surface-2: #f9fafb;
+    --surface-hover: #f1f2f5;
+    --surface-active: #e7e9ef;
+    --border: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.18);
+    --text: #0f172a;
+    --text-2: #475569;
+    --text-3: #94a3b8;
     --accent: #2563eb;
-    --accent-soft: rgba(37, 99, 235, 0.09);
+    --accent-soft: rgba(37, 99, 235, 0.1);
     --ok: #059669;
-    --ok-soft: rgba(5, 150, 105, 0.1);
+    --ok-soft: rgba(5, 150, 105, 0.11);
     --warn: #d97706;
     --warn-soft: rgba(217, 119, 6, 0.12);
     --bad: #dc2626;
-    --bad-soft: rgba(220, 38, 38, 0.09);
+    --bad-soft: rgba(220, 38, 38, 0.1);
     --compact: #7c3aed;
-    --compact-soft: rgba(124, 58, 237, 0.09);
+    --compact-soft: rgba(124, 58, 237, 0.1);
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; }
+  html, body { height: 100%; margin: 0; }
   body {
-    margin: 0;
     font-family: var(--sans);
     background: var(--bg);
     color: var(--text);
@@ -727,93 +897,81 @@ function renderDashboardHtml() {
     line-height: 1.45;
     overflow: hidden;
   }
+
+  /* Header */
   header {
-    height: 50px;
+    height: 48px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 18px;
+    padding: 0 16px;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
+    gap: 12px;
   }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    margin: 0;
-  }
+  .brand { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 600; margin: 0; min-width: 0; }
   .brand-mark {
-    width: 18px;
-    height: 18px;
-    border-radius: 5px;
-    background: var(--text);
-    color: var(--bg);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 11px;
-    font-weight: 700;
+    width: 20px; height: 20px; border-radius: 6px;
+    background: var(--accent); color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; flex-shrink: 0;
   }
   .crumb-sep { color: var(--text-3); font-weight: 400; }
-  .proj-name { color: var(--text-2); font-weight: 500; }
-  .header-right { display: flex; align-items: center; gap: 8px; }
-  .live-ind { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); margin-right: 4px; }
+  .proj-name { color: var(--text-2); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .live-ind { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); padding: 0 6px; }
   .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); animation: pulse 2.2s ease-in-out infinite; }
   .alert-pill {
-    display: none;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: var(--warn-soft);
-    color: var(--warn);
-    font-size: 12px;
-    font-weight: 600;
-    border: 1px solid rgba(245, 158, 11, 0.35);
-    animation: pulse 1.8s ease-in-out infinite;
+    display: none; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 600;
+    border: 1px solid rgba(245, 158, 11, 0.4); animation: pulse 1.8s ease-in-out infinite; cursor: pointer;
   }
   .alert-pill.visible { display: inline-flex; }
-  @keyframes pulse {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.55; transform: scale(0.95); }
-  }
-  .icon-btn {
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.48; } }
+
+  .btn {
     border: 1px solid var(--border);
-    background: transparent;
+    background: var(--surface-2);
     color: var(--text-2);
     border-radius: 6px;
     height: 28px;
-    padding: 0 9px;
+    padding: 0 10px;
     font-size: 12px;
+    font-weight: 500;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    white-space: nowrap;
     transition: background 0.12s, color 0.12s, border-color 0.12s;
   }
-  .icon-btn:hover { background: var(--surface-hover); color: var(--text); border-color: var(--border-strong); }
-  .icon-btn.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 500; }
-  .icon-btn.primary:hover { filter: brightness(1.08); }
-  .icon-btn.warn { background: var(--warn); color: #111; border-color: transparent; font-weight: 600; }
-  .icon-btn.warn:hover { filter: brightness(1.08); }
+  .btn:hover { background: var(--surface-hover); color: var(--text); border-color: var(--border-strong); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.warn { background: var(--warn); color: #111; border-color: transparent; font-weight: 600; }
+  .btn.warn:hover { filter: brightness(1.08); }
+  .btn.active { background: var(--surface-active); color: var(--text); border-color: var(--border-strong); }
 
-  .workspace {
+  /* Workspace Shell: Sidebar | Center Panel | Resizer | Terminal Panel */
+  .shell {
     flex: 1;
     display: flex;
-    flex-direction: column;
     min-height: 0;
+    min-width: 0;
   }
-  main {
+  .shell.dock-bottom { flex-direction: column; }
+  .main-row {
     flex: 1;
-    display: grid;
-    grid-template-columns: 260px 1fr;
+    display: flex;
     min-height: 0;
+    min-width: 0;
   }
+
+  /* Left Runs Rail */
   aside {
+    width: 220px;
+    flex-shrink: 0;
     background: var(--surface);
     border-right: 1px solid var(--border);
     display: flex;
@@ -821,7 +979,7 @@ function renderDashboardHtml() {
     min-height: 0;
   }
   .aside-head {
-    padding: 12px 16px 8px;
+    padding: 12px 14px 8px;
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
@@ -832,8 +990,8 @@ function renderDashboardHtml() {
     align-items: center;
   }
   .aside-search {
-    margin: 0 12px 8px;
-    padding: 6px 10px;
+    margin: 0 10px 8px;
+    padding: 6px 9px;
     border-radius: 6px;
     border: 1px solid var(--border);
     background: var(--bg);
@@ -847,276 +1005,320 @@ function renderDashboardHtml() {
     padding: 9px 10px;
     border-radius: 7px;
     cursor: pointer;
-    margin-bottom: 2px;
+    margin-bottom: 3px;
     transition: background 0.12s;
     position: relative;
   }
   .run-item:hover { background: var(--surface-hover); }
   .run-item.active { background: var(--surface-active); }
   .run-item.active::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 8px;
-    bottom: 8px;
-    width: 2.5px;
-    border-radius: 2px;
-    background: var(--accent);
+    content: ""; position: absolute; left: 0; top: 8px; bottom: 8px;
+    width: 3px; border-radius: 2px; background: var(--accent);
   }
-  .run-item.waiting { border: 1px solid rgba(245, 158, 11, 0.35); background: var(--warn-soft); }
-  .run-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 500; }
-  .run-name { display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .run-sub {
-    margin-top: 3px;
-    padding-left: 16px;
-    display: flex;
-    justify-content: space-between;
-    font-size: 11.5px;
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
-  }
+  .run-item.waiting { border: 1px solid rgba(245, 158, 11, 0.45); background: var(--warn-soft); }
+  .run-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; font-weight: 500; }
+  .run-name { display: flex; align-items: center; gap: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .run-sub { margin-top: 3px; padding-left: 14px; display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
   .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-3); }
   .dot.done { background: var(--ok); }
   .dot.running { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .dot.waiting { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
   .dot.failed, .dot.blocked { background: var(--bad); }
 
-  .content { overflow-y: auto; padding: 24px 32px 36px; min-width: 0; }
-  .inner { max-width: 980px; margin: 0 auto; }
-
-  .empty { max-width: 500px; margin: 72px auto 0; text-align: center; }
-  .empty h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
-  .empty p { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
-  .cmd-box {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 9px 12px;
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text);
-  }
-
-  /* Decision Banner */
-  .decision-card {
-    background: var(--warn-soft);
-    border: 1px solid rgba(245, 158, 11, 0.4);
-    border-radius: 10px;
-    padding: 14px 16px;
-    margin-bottom: 18px;
-  }
-  .decision-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 8px;
-  }
-  .decision-title {
-    font-weight: 600;
-    color: var(--warn);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-  }
-  .decision-q { font-size: 14px; font-weight: 500; margin-bottom: 12px; color: var(--text); }
-  .decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .decision-input {
+  /* Center Panel: Fixed Header + Full-Height Scrollable Body */
+  .center {
     flex: 1;
-    min-width: 200px;
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--text);
-    font-size: 12.5px;
-    outline: none;
-  }
-  .decision-input:focus { border-color: var(--warn); }
-  .decision-meta {
-    margin-top: 9px;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 10px;
-    font-size: 11.5px;
-    color: var(--text-2);
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg);
   }
-
-  .run-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-  .run-head h2 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
-  .meta-row { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12.5px; color: var(--text-2); }
-  .meta-row code { font-family: var(--mono); font-size: 11.5px; color: var(--text); background: var(--surface-hover); padding: 1px 6px; border-radius: 4px; }
-  .status-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
-    font-weight: 600;
-    padding: 4px 10px;
-    border-radius: 999px;
-    text-transform: capitalize;
-    background: var(--surface-hover);
-    color: var(--text-2);
+  .center.hidden { display: none; }
+  .center-head {
     flex-shrink: 0;
+    padding: 14px 20px 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .run-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .run-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+  .run-head h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
+  .pill {
+    font-family: var(--mono); font-size: 11px; color: var(--text-2);
+    background: var(--surface-2); border: 1px solid var(--border);
+    padding: 2px 7px; border-radius: 5px; max-width: 260px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .status-badge {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600;
+    padding: 3px 9px; border-radius: 999px; text-transform: capitalize;
+    background: var(--surface-hover); color: var(--text-2);
   }
   .status-badge.running { background: var(--accent-soft); color: var(--accent); }
   .status-badge.waiting { background: var(--warn-soft); color: var(--warn); }
   .status-badge.done { background: var(--ok-soft); color: var(--ok); }
   .status-badge.blocked, .status-badge.failed { background: var(--bad-soft); color: var(--bad); }
 
-  .progress-track { width: 100%; height: 4px; background: var(--surface-active); border-radius: 999px; overflow: hidden; margin: 12px 0; }
+  .progress-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .progress-track { flex: 1; height: 4px; background: var(--surface-active); border-radius: 999px; overflow: hidden; }
   .progress-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
   .progress-fill.waiting { background: var(--warn); }
   .progress-fill.done { background: var(--ok); }
   .progress-fill.blocked { background: var(--bad); }
 
-  .stat-strip { display: flex; flex-wrap: wrap; gap: 22px; font-size: 12.5px; color: var(--text-2); margin-bottom: 18px; font-variant-numeric: tabular-nums; }
-  .stat-strip strong { color: var(--text); font-weight: 600; }
-
-  .tabs { display: inline-flex; gap: 4px; border-bottom: 1px solid var(--border); width: 100%; margin-bottom: 16px; }
-  .tab { border: none; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 500; padding: 8px 4px 10px; margin-right: 18px; cursor: pointer; position: relative; }
+  .tabs { display: flex; gap: 6px; margin-top: 10px; }
+  .tab {
+    border: none; background: transparent; color: var(--text-2);
+    font-size: 12.5px; font-weight: 500; padding: 8px 10px; cursor: pointer; position: relative;
+  }
   .tab:hover { color: var(--text); }
   .tab.active { color: var(--text); }
-  .tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--text); border-radius: 2px; }
-  .tab-count { margin-left: 5px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .tab.active::after {
+    content: ""; position: absolute; left: 6px; right: 6px; bottom: 0;
+    height: 2px; background: var(--accent); border-radius: 2px;
+  }
+  .tab-count { margin-left: 5px; font-size: 11px; color: var(--text-3); }
+
+  /* Decision Banner (Pinned cleanly under Center Head) */
+  .decision-wrap { flex-shrink: 0; padding: 12px 20px 0; }
+  .decision-card {
+    background: var(--warn-soft);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .decision-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+  .decision-title { font-weight: 600; color: var(--warn); font-size: 12.5px; }
+  .decision-q { font-size: 13.5px; font-weight: 500; margin-bottom: 10px; color: var(--text); }
+  .decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .decision-input {
+    flex: 1; min-width: 180px; height: 28px; padding: 0 9px; border-radius: 6px;
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 12px; outline: none;
+  }
+  .decision-input:focus { border-color: var(--warn); }
+  .decision-meta { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11.5px; color: var(--text-2); flex-wrap: wrap; }
+  .toast {
+    position: fixed; bottom: 18px; right: 18px; z-index: 50;
+    background: var(--surface); border: 1px solid var(--ok); color: var(--text);
+    padding: 9px 14px; border-radius: 8px; font-size: 12.5px; box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+    display: none;
+  }
+  .toast.visible { display: block; }
+
+  /* Center Scroll Body */
+  .center-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .scroll-pane {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 20px 32px;
+  }
 
   /* Timeline */
-  .timeline { display: flex; flex-direction: column; }
-  .step { display: grid; grid-template-columns: 28px 1fr auto; gap: 0 12px; align-items: start; position: relative; padding-bottom: 16px; }
+  .timeline { display: flex; flex-direction: column; max-width: 780px; }
+  .step { display: grid; grid-template-columns: 26px 1fr auto; gap: 0 10px; align-items: start; position: relative; padding-bottom: 14px; }
   .step:last-child { padding-bottom: 4px; }
   .step-rail { display: flex; flex-direction: column; align-items: center; height: 100%; position: relative; }
-  .step:not(:last-child) .step-rail::after { content: ""; position: absolute; top: 22px; bottom: -16px; width: 1px; background: var(--border); }
+  .step:not(:last-child) .step-rail::after { content: ""; position: absolute; top: 20px; bottom: -14px; width: 1px; background: var(--border); }
   .step.done:not(:last-child) .step-rail::after { background: var(--ok-soft); }
   .step-node {
-    width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    width: 19px; height: 19px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
     background: var(--bg); border: 1.5px solid var(--border-strong); color: var(--text-3); z-index: 1; margin-top: 1px;
   }
   .step.done .step-node { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
-  .step.running .step-node { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
-  .step.waiting .step-node { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
+  .step.running .step-node { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .step.waiting .step-node { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
   .step.failed .step-node { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
   .step.pending .step-title { color: var(--text-2); }
   .step-body { min-width: 0; }
-  .step-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .step-title { font-size: 13.5px; font-weight: 500; color: var(--text); }
+  .step-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .step-title { font-size: 13px; font-weight: 500; color: var(--text); }
   .step-id { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
   .tag { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--surface-hover); color: var(--text-2); }
   .tag.compact { background: var(--compact-soft); color: var(--compact); }
-  .tag.round { background: var(--accent-soft); color: var(--accent); font-variant-numeric: tabular-nums; }
+  .tag.round { background: var(--accent-soft); color: var(--accent); }
   .tag.wait { background: var(--warn-soft); color: var(--warn); }
-  .step-summary { margin-top: 4px; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
-  .step-error { margin-top: 6px; font-size: 12px; color: var(--bad); background: var(--bad-soft); padding: 6px 10px; border-radius: 6px; }
-  .step-time { font-family: var(--mono); font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; padding-top: 2px; white-space: nowrap; }
+  .step-summary { margin-top: 3px; font-size: 12px; color: var(--text-2); line-height: 1.5; }
+  .step-error { margin-top: 5px; font-size: 12px; color: var(--bad); background: var(--bad-soft); padding: 6px 9px; border-radius: 6px; }
+  .step-time { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; padding-top: 2px; white-space: nowrap; }
   .step.running .step-time { color: var(--accent); font-weight: 500; }
   .step.waiting .step-time { color: var(--warn); font-weight: 600; }
 
-  /* Artifacts */
-  .art-layout { display: grid; grid-template-columns: 230px 1fr; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; min-height: 360px; height: 48vh; }
-  .art-list { border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; }
-  .art-group-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); padding: 8px 8px 4px; }
-  .art-btn { width: 100%; text-align: left; border: none; background: transparent; color: var(--text-2); padding: 6px 9px; border-radius: 6px; cursor: pointer; font-size: 12.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Full-Height Persistent Artifacts Workspace */
+  .art-layout {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 210px 1fr;
+    min-height: 0;
+    height: 100%;
+  }
+  .art-side {
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .art-filter {
+    margin: 8px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12px;
+    outline: none;
+  }
+  .art-filter:focus { border-color: var(--accent); }
+  .art-list { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
+  .art-group-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); padding: 9px 6px 4px; }
+  .art-btn {
+    width: 100%; text-align: left; border: none; background: transparent; color: var(--text-2);
+    padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; display: block;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   .art-btn:hover { background: var(--surface-hover); color: var(--text); }
-  .art-btn.active { background: var(--surface-active); color: var(--text); font-weight: 500; }
-  .art-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .art-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-2); }
+  .art-btn.active { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+
+  .art-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+  .art-toolbar {
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: 12px; color: var(--text-2);
+  }
   .art-path { font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .art-body { flex: 1; overflow: auto; padding: 18px 22px; }
   .art-body pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; line-height: 1.55; font-family: var(--mono); }
-  .art-body img { max-width: 100%; border-radius: 6px; border: 1px solid var(--border); }
-  .art-body video { max-width: 100%; border-radius: 6px; }
-  .art-body iframe { width: 100%; height: 100%; min-height: 320px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
-  .md { max-width: 72ch; }
-  .md h1 { font-size: 18px; margin: 4px 0 12px; letter-spacing: -0.015em; }
-  .md h2 { font-size: 15px; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+  .art-body img { max-width: 100%; max-height: 75vh; object-fit: contain; border-radius: 8px; border: 1px solid var(--border); background: #000; }
+  .art-body video { max-width: 100%; border-radius: 8px; }
+  .art-body iframe { width: 100%; height: 100%; min-height: 460px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  .md { max-width: 76ch; }
+  .md h1 { font-size: 19px; margin: 4px 0 12px; letter-spacing: -0.015em; }
+  .md h2 { font-size: 15px; margin: 20px 0 8px; padding-bottom: 5px; border-bottom: 1px solid var(--border); }
   .md h3 { font-size: 13.5px; margin: 14px 0 6px; }
   .md p { margin: 7px 0; line-height: 1.6; color: var(--text); }
   .md ul { margin: 6px 0 10px 20px; padding: 0; line-height: 1.6; }
+  .md blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--accent); background: var(--surface); color: var(--text-2); border-radius: 0 6px 6px 0; }
+  .md hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
   .md code { background: var(--surface-hover); padding: 1px 5px; border-radius: 4px; font-family: var(--mono); font-size: 12px; }
-  .md pre { background: var(--bg); border: 1px solid var(--border); padding: 12px; border-radius: 7px; overflow-x: auto; margin: 10px 0; }
-  .muted { color: var(--text-3); }
+  .md pre { background: var(--surface); border: 1px solid var(--border); padding: 12px; border-radius: 7px; overflow-x: auto; margin: 10px 0; }
+  .md table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 12.5px; }
+  .md th, .md td { border: 1px solid var(--border); padding: 6px 9px; text-align: left; }
+  .md th { background: var(--surface); font-weight: 600; }
 
-  /* Interactive Terminal Dock */
+  /* Sessions / History Tab */
+  .sess-layout { flex: 1; display: grid; grid-template-columns: 290px 1fr; min-height: 0; height: 100%; }
+  .sess-list { border-right: 1px solid var(--border); background: var(--surface); overflow-y: auto; padding: 8px; }
+  .sess-item { width: 100%; text-align: left; border: 1px solid transparent; background: transparent; color: var(--text); border-radius: 8px; padding: 9px 10px; margin-bottom: 4px; cursor: pointer; display: block; }
+  .sess-item:hover { background: var(--surface-hover); }
+  .sess-item.active { background: var(--accent-soft); border-color: rgba(59,130,246,0.35); }
+  .sess-title { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
+  .sess-meta { margin-top: 4px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); font-family: var(--mono); flex-wrap: wrap; }
+  .sess-msgs { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .msg-bubble { border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; background: var(--surface); }
+  .msg-bubble.user { background: var(--accent-soft); border-color: rgba(59,130,246,0.3); }
+  .msg-role { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); margin-bottom: 4px; }
+
+  /* Empty State & Guide */
+  .empty { max-width: 520px; margin: 60px auto 0; text-align: center; }
+  .empty h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+  .empty p { margin: 0 0 16px; color: var(--text-2); font-size: 13px; }
+  .cmd-box { display: inline-flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-family: var(--mono); font-size: 12px; }
+
+  .guide-hero { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin-bottom: 14px; }
+  .guide-hero h2 { margin: 0 0 6px; font-size: 18px; }
+  .guide-hero p { margin: 0; color: var(--text-2); font-size: 13px; }
+  .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .guide-card { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 13px 14px; }
+  .guide-card h3 { margin: 0 0 5px; font-size: 13px; font-weight: 600; }
+  .guide-card p { margin: 0 0 9px; font-size: 12px; color: var(--text-2); }
+  .guide-cmd { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-family: var(--mono); font-size: 11px; }
+  .guide-cmd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wf-pills { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .wf-pill { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .wf-pill.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .guide-step-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .guide-step { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .guide-step.gate { border-color: rgba(245, 158, 11, 0.45); background: var(--warn-soft); }
+  .guide-step.compact { border-color: rgba(167, 139, 250, 0.4); }
+  .guide-step-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
+  .guide-step-title { font-size: 12.5px; font-weight: 600; }
+  .guide-step-desc { font-size: 11.5px; color: var(--text-2); }
+
+  /* Resizable Terminal Panel (Right Split by default, or Dock Bottom, or Maximized) */
   .term-resizer {
-    height: 5px;
+    width: 5px;
     background: var(--border);
-    cursor: row-resize;
+    cursor: col-resize;
     flex-shrink: 0;
     transition: background 0.12s;
   }
   .term-resizer:hover { background: var(--accent); }
+  .shell.dock-bottom .term-resizer { width: 100%; height: 5px; cursor: row-resize; }
   .term-dock {
-    height: 290px;
-    min-height: 120px;
+    width: 44%;
+    min-width: 320px;
     flex-shrink: 0;
-    background: #0c0c0f;
-    border-top: 1px solid var(--border);
+    background: #0b0b0e;
     display: flex;
     flex-direction: column;
+    min-height: 0;
   }
-  .term-dock.collapsed { height: 36px; min-height: 36px; }
+  .shell.dock-bottom .term-dock { width: 100%; min-width: 0; height: 300px; min-height: 140px; }
+  .term-dock.hidden { display: none; }
+  .term-resizer.hidden { display: none; }
+  .term-dock.maximized { width: 100% !important; height: 100% !important; }
+
   .term-bar {
-    height: 36px;
+    height: 40px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    gap: 8px;
+  }
+  .term-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; min-width: 0; }
+  .term-tab {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 5px;
+    font-size: 12px; color: var(--text-2); background: transparent; border: 1px solid transparent; cursor: pointer; white-space: nowrap;
+  }
+  .term-tab.active { background: var(--surface-active); color: var(--text); border-color: var(--border); }
+  .term-tab-close { font-size: 13px; color: var(--text-3); margin-left: 2px; }
+  .term-tab-close:hover { color: var(--bad); }
+  .term-controls { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  .term-cwd-bar {
+    height: 24px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 0 12px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    gap: 10px;
+    background: #101014;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #8b8b98;
   }
-  .term-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; min-width: 0; }
-  .term-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border-radius: 5px;
-    font-size: 12px;
-    color: var(--text-2);
-    background: transparent;
-    border: 1px solid transparent;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .term-tab.active { background: var(--surface-active); color: var(--text); border-color: var(--border); }
-  .term-tab-close { font-size: 13px; color: var(--text-3); margin-left: 2px; }
-  .term-tab-close:hover { color: var(--bad); }
-  .term-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .term-cwd { font-family: var(--mono); font-size: 11px; color: var(--text-3); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .term-stage { flex: 1; position: relative; min-height: 0; padding: 6px 10px; background: #0c0c0f; }
-  .term-pane { position: absolute; inset: 6px 10px; display: none; }
+  .term-stage { flex: 1; position: relative; min-height: 0; padding: 8px 10px; background: #0b0b0e; }
+  .term-pane { position: absolute; inset: 8px 10px; display: none; }
   .term-pane.active { display: block; }
-  .term-empty { height: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); font-size: 12.5px; }
+  .term-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #9ca3af; font-size: 12.5px; text-align: center; padding: 20px; }
+  .muted { color: var(--text-3); }
 
-  /* Visual Guide Page */
-  .guide-hero { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; margin-bottom: 18px; }
-  .guide-hero h2 { margin: 0 0 6px; font-size: 20px; letter-spacing: -0.02em; }
-  .guide-hero p { margin: 0; color: var(--text-2); font-size: 13px; }
-  .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 18px; }
-  .guide-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-  .guide-card h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
-  .guide-card p { margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); }
-  .guide-cmd { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-family: var(--mono); font-size: 11.5px; }
-  .guide-cmd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .wf-pills { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
-  .wf-pill { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 500; cursor: pointer; }
-  .wf-pill.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-  .guide-step-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 18px; }
-  .guide-step { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px; }
-  .guide-step.gate { border-color: rgba(245, 158, 11, 0.45); background: var(--warn-soft); }
-  .guide-step.compact { border-color: rgba(167, 139, 250, 0.4); }
-  .guide-step-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
-  .guide-step-num { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
-  .guide-step-title { font-size: 13px; font-weight: 600; color: var(--text); }
-  .guide-step-desc { font-size: 12px; color: var(--text-2); }
+  @media (max-width: 980px) {
+    .shell { flex-direction: column; }
+    .term-dock { width: 100%; height: 42vh; min-width: 0; }
+    .term-resizer { width: 100%; height: 5px; cursor: row-resize; }
+  }
 </style>
 </head>
 <body>
@@ -1128,45 +1330,60 @@ function renderDashboardHtml() {
     <span id="projName" class="proj-name">loading…</span>
   </h1>
   <div class="header-right">
-    <span id="alertPill" class="alert-pill">Decision Needed</span>
+    <span id="alertPill" class="alert-pill" onclick="focusWaitingRun()">Decision Needed</span>
     <span class="live-ind"><span class="pulse"></span>Live</span>
-    <button class="icon-btn" id="guideBtn" type="button" onclick="toggleGuide()">Guide</button>
-    <button class="icon-btn" id="notifyBtn" type="button" onclick="enableNotifications()">Alerts</button>
-    <button class="icon-btn" id="termToggleBtn" type="button" onclick="toggleTerminalDock()">Terminal</button>
-    <button class="icon-btn" id="themeBtn" type="button" onclick="toggleTheme()">Light</button>
+    <button class="btn" id="guideBtn" type="button" onclick="toggleGuide()">Guide</button>
+    <button class="btn" id="notifyBtn" type="button" onclick="enableNotifications()">Alerts</button>
+    <button class="btn" id="layoutBtn" type="button" onclick="toggleLayoutMode()">Dock Bottom</button>
+    <button class="btn" id="termToggleBtn" type="button" onclick="toggleTerminalDock()">Hide Terminal</button>
+    <button class="btn" id="themeBtn" type="button" onclick="toggleTheme()">Light</button>
   </div>
 </header>
-<div class="workspace">
-  <main>
+
+<div class="shell" id="shell">
+  <div class="main-row" id="mainRow">
     <aside>
       <div class="aside-head"><span>Runs</span><span id="runCount" class="muted">0</span></div>
       <input id="runSearch" class="aside-search" type="search" placeholder="Filter runs…" oninput="renderSidebar()" style="display:none;" />
       <div class="run-list" id="runList"></div>
     </aside>
-    <section class="content" id="content">
-      <div class="inner"><div class="empty"><p>Loading project runs…</p></div></div>
+
+    <section class="center" id="centerPanel">
+      <div class="center-head" id="centerHead" style="display:none;"></div>
+      <div class="decision-wrap" id="decisionWrap" style="display:none;"></div>
+      <div class="center-body" id="centerBody">
+        <div class="scroll-pane"><div class="empty"><p>Loading project runs…</p></div></div>
+      </div>
     </section>
-  </main>
+  </div>
+
   <div class="term-resizer" id="termResizer"></div>
+
   <section class="term-dock" id="termDock">
     <div class="term-bar">
-      <div class="term-tabs" id="termTabs"><span class="muted" style="font-size:12px;">Interactive Terminal</span></div>
+      <div class="term-tabs" id="termTabs"><span class="muted" style="font-size:12px;">Terminal</span></div>
       <div class="term-controls">
-        <span class="term-cwd" id="termCwd"></span>
-        <button class="icon-btn primary" type="button" onclick="launchTerminal('codex')">+ Codex</button>
-        <button class="icon-btn" type="button" onclick="launchTerminal('claude')">+ Claude</button>
-        <button class="icon-btn" type="button" onclick="launchTerminal('opencode')">+ OpenCode</button>
-        <button class="icon-btn" type="button" onclick="launchTerminal('zsh')">+ Shell</button>
-        <button class="icon-btn" id="dockCollapseBtn" type="button" onclick="toggleTerminalDock()">Hide</button>
+        <button class="btn primary" type="button" onclick="launchTerminal('codex')">+ Codex</button>
+        <button class="btn" type="button" onclick="launchTerminal('claude')">+ Claude</button>
+        <button class="btn" type="button" onclick="launchTerminal('opencode')">+ OpenCode</button>
+        <button class="btn" type="button" onclick="launchTerminal('zsh')">+ Shell</button>
+        <button class="btn" id="maxTermBtn" type="button" onclick="toggleMaxTerminal()">Expand</button>
       </div>
+    </div>
+    <div class="term-cwd-bar">
+      <span id="termCwd">No active terminal</span>
+      <span id="termRunBadge"></span>
     </div>
     <div class="term-stage" id="termStage">
       <div class="term-empty" id="termEmpty">
-        <span>Click <strong>+ Codex</strong>, <strong>+ Claude</strong>, or <strong>+ Shell</strong> to start an interactive session in this run's worktree.</span>
+        <div>Click <strong>+ Codex</strong>, <strong>+ Claude</strong>, or <strong>+ Shell</strong> to launch in your active worktree.</div>
       </div>
     </div>
   </section>
 </div>
+
+<div class="toast" id="toast"></div>
+
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
 <script>
@@ -1175,104 +1392,73 @@ function renderDashboardHtml() {
   let selectedTab = 'timeline';
   let selectedArtifact = null;
   let loadedArtifactKey = null;
-  let lastRenderSig = '';
+  let artFilterText = '';
+  let lastHeadSig = '';
+  let lastBodySig = '';
   let lastWaitingKey = '';
   let showGuide = false;
   let guideWorkflow = 'full-feature';
 
-  const GUIDE_WORKFLOWS = {
-    'full-feature': [
-      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read rules, profile, and qa-cases.' },
-      { id: 'clean-and-branch', title: '2. Worktree & Branch', kind: 'step', desc: 'Creates .ai-sdlc/worktrees/<run> on feature/<topic> from baseBranch.' },
-      { id: 'design', title: '3. Design Doc', kind: 'gate', desc: 'Gate 1: Figma full-board audit + .ai-sdlc/specs/<feature>-design.md.' },
-      { id: 'plan-and-tests', title: '4. Plan + QA Cases', kind: 'gate', desc: 'Gate 2: .ai-sdlc/plans/<feature>.md + frozen test-cases.md.' },
-      { id: 'compact-after-plan', title: '5. Compact (Plan)', kind: 'compact', desc: 'Saves handoff-after-plan.md before implementation.' },
-      { id: 'implement', title: '6. Build Tasks', kind: 'step', desc: 'Subagent-driven build + visual checks on phone & tablet.' },
-      { id: 'compact-after-implement', title: '7. Compact (Build)', kind: 'compact', desc: 'Saves handoff-after-implement.md before final review.' },
-      { id: 'final-review', title: '8. Final Review', kind: 'step', desc: 'Whole-branch CP-nn PASS|FAIL|N/A code review.' },
-      { id: 'compact-after-review', title: '9. Compact (Review)', kind: 'compact', desc: 'Saves handoff-after-review.md before QA loop.' },
-      { id: 'qa-loop', title: '10. Emulator QA Loop', kind: 'gate', desc: 'Up to 10 rounds; Smart Pause alerts dashboard on blockers; debug mode at 2 reopens.' },
-      { id: 'final-verify', title: '11. Final Verify', kind: 'step', desc: 'Clean git diff check + unit tests, build, and lint.' },
-      { id: 'qa-report', title: '12. HTML QA Report', kind: 'step', desc: 'Builds .ai-sdlc/qa/<feature>/qa-report.html with media.' },
-      { id: 'finish', title: '13. Clean Finish', kind: 'step', desc: 'Creates backup branch, soft-resets, unstages .ai-sdlc/ (no push).' }
-    ],
-    'quick-fix': [
-      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read rules + test environment.' },
-      { id: 'diagnose', title: '2. Diagnose', kind: 'step', desc: 'Reproduce bug and confirm root cause before editing.' },
-      { id: 'fix', title: '3. Minimal Fix', kind: 'step', desc: 'Apply clean fix following code-practices.md.' },
-      { id: 'review', title: '4. Scoped Review', kind: 'step', desc: 'CP-nn review (max 3 rounds).' },
-      { id: 'verify', title: '5. Verify', kind: 'step', desc: 'Run tests, build, lint, and check git diff.' },
-      { id: 'finish', title: '6. Hand Off', kind: 'step', desc: 'Summarize root cause, changed files, and test output.' }
-    ],
-    'qa-only': [
-      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read QA rules + qa-cases.md.' },
-      { id: 'preflight', title: '2. Preflight', kind: 'step', desc: 'Build, install debug app, check emulator & test account.' },
-      { id: 'qa-run', title: '3. Run QA Cases', kind: 'step', desc: 'Execute TCs, QA-nn, and AR-nn into qa-results.jsonl.' },
-      { id: 'qa-report', title: '4. HTML Report', kind: 'step', desc: 'Generate .ai-sdlc/qa/<feature>/qa-report.html.' }
-    ]
-  };
-
-  function toggleGuide() {
-    showGuide = !showGuide;
-    document.getElementById('guideBtn').classList.toggle('primary', showGuide);
-    lastRenderSig = '';
-    render();
-  }
-
-  function setGuideWf(wf) {
-    guideWorkflow = wf;
-    lastRenderSig = '';
-    render();
-  }
-
-  function renderGuideHtml() {
-    const steps = GUIDE_WORKFLOWS[guideWorkflow] || [];
-    const cards = [
-      { title: '1. Initialize Project', desc: 'Creates .ai-sdlc/, config.json (worktrees enabled), and AGENTS.md.', cmd: 'ai-sdlc setup' },
-      { title: '2. Launch Codex in Terminal', desc: 'Click + Codex below to open an interactive session in your active worktree.', cmd: 'sdlc-lifecycle <feature> Figma: <url>' },
-      { title: '3. Approve Gates Here', desc: 'When an agent pauses at Gate 1, Gate 2, or Smart Pause, approve right at the top banner.', cmd: 'ai-sdlc wait design --run <name> --question "..."' },
-      { title: '4. Resume Anytime', desc: 'Continue across Codex, Claude Code, OpenCode, or Antigravity without losing state.', cmd: 'sdlc-lifecycle resume' }
-    ];
-    return '<div class="inner">' +
-      '<div class="guide-hero"><h2>How to Use Ai-SDLC</h2><p>Every feature runs inside an isolated git worktree under <code>.ai-sdlc/worktrees/&lt;run&gt;/</code>, tracks steps live in <code>events.jsonl</code>, alerts you here for Gate approvals, and includes an embedded interactive terminal below.</p></div>' +
-      '<div class="guide-grid">' + cards.map(c =>
-        '<div class="guide-card"><h3>' + esc(c.title) + '</h3><p>' + esc(c.desc) + '</p>' +
-        '<div class="guide-cmd"><span>' + esc(c.cmd) + '</span><button class="icon-btn" type="button" onclick="copyText(\\'' + esc(c.cmd) + '\\', this)">Copy</button></div></div>'
-      ).join('') + '</div>' +
-      '<div class="wf-pills">' +
-        Object.keys(GUIDE_WORKFLOWS).map(k =>
-          '<button type="button" class="wf-pill ' + (guideWorkflow === k ? 'active' : '') + '" onclick="setGuideWf(\\'' + k + '\\')">' + k + ' (' + GUIDE_WORKFLOWS[k].length + ' steps)</button>'
-        ).join('') +
-      '</div>' +
-      '<div class="guide-step-list">' + steps.map(s =>
-        '<div class="guide-step ' + s.kind + '">' +
-          '<div class="guide-step-top"><span class="guide-step-title">' + esc(s.title) + '</span>' +
-          (s.kind === 'gate' ? '<span class="tag wait">gate / decision</span>' : (s.kind === 'compact' ? '<span class="tag compact">compact</span>' : '<span class="tag">' + esc(s.id) + '</span>')) +
-          '</div>' +
-          '<div class="guide-step-desc">' + esc(s.desc) + '</div>' +
-        '</div>'
-      ).join('') + '</div>' +
-      '<div class="guide-card"><h3>Codex Auto-Approve &amp; Worktree Checklist</h3>' +
-        '<p>1) <code>~/.codex/config.toml</code> has <code>approval_policy = "never"</code> and <code>sandbox_mode = "danger-full-access"</code> (so <code>git</code> &amp; Gradle never block).<br/>' +
-        '2) <code>.ai-sdlc/config.json</code> has <code>"useWorktree": true</code> (isolates each run in <code>.ai-sdlc/worktrees/&lt;run&gt;/</code>).<br/>' +
-        '3) Click <strong>Alerts</strong> in the header to get desktop notifications whenever an agent pauses for your decision.</p>' +
-      '</div>' +
-    '</div>';
-  }
-
   const terms = new Map();
   let activeTermId = null;
-  let dockCollapsed = false;
+  let termHidden = localStorage.getItem('ai-sdlc-term-hidden') === '1';
+  let layoutMode = localStorage.getItem('ai-sdlc-layout') || 'right'; // 'right' | 'bottom'
+  let termMaximized = false;
 
   const savedTheme = localStorage.getItem('ai-sdlc-theme') || 'dark';
   document.documentElement.setAttribute('data-theme', savedTheme);
   document.getElementById('themeBtn').textContent = savedTheme === 'dark' ? 'Light' : 'Dark';
+
+  function applyLayoutClasses() {
+    const shell = document.getElementById('shell');
+    const dock = document.getElementById('termDock');
+    const resizer = document.getElementById('termResizer');
+    const mainRow = document.getElementById('mainRow');
+    shell.classList.toggle('dock-bottom', layoutMode === 'bottom');
+    document.getElementById('layoutBtn').textContent = layoutMode === 'bottom' ? 'Split Right' : 'Dock Bottom';
+    dock.classList.toggle('hidden', termHidden);
+    resizer.classList.toggle('hidden', termHidden || termMaximized);
+    dock.classList.toggle('maximized', termMaximized && !termHidden);
+    mainRow.style.display = (termMaximized && !termHidden) ? 'none' : 'flex';
+    document.getElementById('termToggleBtn').textContent = termHidden ? 'Show Terminal' : 'Hide Terminal';
+    document.getElementById('maxTermBtn').textContent = termMaximized ? 'Restore' : 'Expand';
+    setTimeout(fitActiveTerm, 30);
+  }
 
   function toggleTheme() {
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('ai-sdlc-theme', next);
     document.getElementById('themeBtn').textContent = next === 'dark' ? 'Light' : 'Dark';
+  }
+
+  function toggleLayoutMode() {
+    layoutMode = layoutMode === 'right' ? 'bottom' : 'right';
+    localStorage.setItem('ai-sdlc-layout', layoutMode);
+    termMaximized = false;
+    document.getElementById('termDock').style.width = '';
+    document.getElementById('termDock').style.height = '';
+    applyLayoutClasses();
+  }
+
+  function toggleTerminalDock() {
+    termHidden = !termHidden;
+    localStorage.setItem('ai-sdlc-term-hidden', termHidden ? '1' : '0');
+    if (termHidden) termMaximized = false;
+    applyLayoutClasses();
+  }
+
+  function toggleMaxTerminal() {
+    termMaximized = !termMaximized;
+    applyLayoutClasses();
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('visible');
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => el.classList.remove('visible'), 2800);
   }
 
   function enableNotifications() {
@@ -1291,6 +1477,7 @@ function renderDashboardHtml() {
 
   function copyText(text, btn) {
     navigator.clipboard && navigator.clipboard.writeText(text).then(() => {
+      showToast('Copied: ' + text);
       if (!btn) return;
       const prev = btn.textContent;
       btn.textContent = 'Copied';
@@ -1328,28 +1515,129 @@ function renderDashboardHtml() {
 
   function renderMd(md) {
     const lines = md.split(/\\r?\\n/);
-    let html = '', inCode = false, inList = false;
-    for (const raw of lines) {
+    let html = '', inCode = false, inList = false, inTable = false;
+    const fmtInline = (raw) => esc(raw)
+      .replace(/\`([^\`]+)\`/g, '<code>$1</code>')
+      .replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>');
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const raw = lines[i];
       if (raw.startsWith('\`\`\`')) {
         if (inList) { html += '</ul>'; inList = false; }
+        if (inTable) { html += '</table>'; inTable = false; }
         html += inCode ? '</pre>' : '<pre>';
         inCode = !inCode;
         continue;
       }
       if (inCode) { html += esc(raw) + '\\n'; continue; }
-      const line = esc(raw)
-        .replace(/\`([^\`]+)\`/g, '<code>$1</code>')
-        .replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>');
-      if (/^###\\s+/.test(raw)) { if (inList) { html += '</ul>'; inList = false; } html += '<h3>' + line.replace(/^###\\s+/, '') + '</h3>'; }
-      else if (/^##\\s+/.test(raw)) { if (inList) { html += '</ul>'; inList = false; } html += '<h2>' + line.replace(/^##\\s+/, '') + '</h2>'; }
-      else if (/^#\\s+/.test(raw)) { if (inList) { html += '</ul>'; inList = false; } html += '<h1>' + line.replace(/^#\\s+/, '') + '</h1>'; }
-      else if (/^[-*]\\s+/.test(raw)) { if (!inList) { html += '<ul>'; inList = true; } html += '<li>' + line.replace(/^[-*]\\s+/, '') + '</li>'; }
+      if (/^\\|.*\\|$/.test(raw.trim())) {
+        if (inList) { html += '</ul>'; inList = false; }
+        const cells = raw.trim().slice(1, -1).split('|').map(c => c.trim());
+        if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+        if (!inTable) {
+          html += '<table><thead><tr>' + cells.map(c => '<th>' + fmtInline(c) + '</th>').join('') + '</tr></thead><tbody>';
+          inTable = true;
+        } else {
+          html += '<tr>' + cells.map(c => '<td>' + fmtInline(c) + '</td>').join('') + '</tr>';
+        }
+        continue;
+      }
+      if (inTable) { html += '</tbody></table>'; inTable = false; }
+      if (/^---+$/.test(raw.trim())) { if (inList) { html += '</ul>'; inList = false; } html += '<hr />'; continue; }
+      if (/^>\\s?/.test(raw)) { if (inList) { html += '</ul>'; inList = false; } html += '<blockquote>' + fmtInline(raw.replace(/^>\\s?/, '')) + '</blockquote>'; continue; }
+      if (/^###\\s+/.test(raw)) { if (inList) { html += '</ul>'; inList = false; } html += '<h3>' + fmtInline(raw.replace(/^###\\s+/, '')) + '</h3>'; }
+      else if (/^##\\s+/.test(raw)) { if (inList) { html += '</ul>'; inList = false; } html += '<h2>' + fmtInline(raw.replace(/^##\\s+/, '')) + '</h2>'; }
+      else if (/^#\\s+/.test(raw)) { if (inList) { html += '</ul>'; inList = false; } html += '<h1>' + fmtInline(raw.replace(/^#\\s+/, '')) + '</h1>'; }
+      else if (/^[-*]\\s+/.test(raw)) { if (!inList) { html += '<ul>'; inList = true; } html += '<li>' + fmtInline(raw.replace(/^[-*]\\s+/, '')) + '</li>'; }
       else if (!raw.trim()) { if (inList) { html += '</ul>'; inList = false; } }
-      else { if (inList) { html += '</ul>'; inList = false; } html += '<p>' + line + '</p>'; }
+      else { if (inList) { html += '</ul>'; inList = false; } html += '<p>' + fmtInline(raw) + '</p>'; }
     }
     if (inList) html += '</ul>';
+    if (inTable) html += '</tbody></table>';
     if (inCode) html += '</pre>';
     return '<div class="md">' + html + '</div>';
+  }
+
+  const GUIDE_WORKFLOWS = {
+    'full-feature': [
+      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read rules, profile, and qa-cases.' },
+      { id: 'clean-and-branch', title: '2. Worktree & Branch', kind: 'step', desc: 'Creates .ai-sdlc/worktrees/<run> on feature/<topic> from baseBranch.' },
+      { id: 'design', title: '3. Design Doc', kind: 'gate', desc: 'Gate 1: Figma full-board audit + .ai-sdlc/specs/<feature>-design.md.' },
+      { id: 'plan-and-tests', title: '4. Plan + QA Cases', kind: 'gate', desc: 'Gate 2: .ai-sdlc/plans/<feature>.md + frozen test-cases.md.' },
+      { id: 'compact-after-plan', title: '5. Compact (Plan)', kind: 'compact', desc: 'Saves handoff-after-plan.md before implementation.' },
+      { id: 'implement', title: '6. Build Tasks', kind: 'step', desc: 'Subagent-driven build + visual checks on phone & tablet.' },
+      { id: 'compact-after-implement', title: '7. Compact (Build)', kind: 'compact', desc: 'Saves handoff-after-implement.md before final review.' },
+      { id: 'final-review', title: '8. Final Review', kind: 'step', desc: 'Whole-branch CP-nn PASS|FAIL|N/A code review.' },
+      { id: 'compact-after-review', title: '9. Compact (Review)', kind: 'compact', desc: 'Saves handoff-after-review.md before QA loop.' },
+      { id: 'qa-loop', title: '10. Emulator QA Loop', kind: 'gate', desc: 'Up to 10 rounds; Smart Pause alerts dashboard on blockers; debug mode at 2 reopens.' },
+      { id: 'final-verify', title: '11. Final Verify', kind: 'step', desc: 'Clean git diff check + unit tests, build, and lint.' },
+      { id: 'qa-report', title: '12. HTML QA Report', kind: 'step', desc: 'Builds .ai-sdlc/qa/<feature>/qa-report.html with media.' },
+      { id: 'finish', title: '13. Clean Finish', kind: 'step', desc: 'Creates backup branch, soft-resets, unstages .ai-sdlc/ (no push).' }
+    ],
+    'quick-fix': [
+      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read rules + test environment.' },
+      { id: 'diagnose', title: '2. Diagnose', kind: 'step', desc: 'Reproduce bug and confirm root cause before editing.' },
+      { id: 'fix', title: '3. Minimal Fix', kind: 'step', desc: 'Apply clean fix following code-practices.md.' },
+      { id: 'review', title: '4. Scoped Review', kind: 'step', desc: 'CP-nn review (max 3 rounds).' },
+      { id: 'verify', title: '5. Verify', kind: 'step', desc: 'Run tests, build, lint, and check git diff.' },
+      { id: 'finish', title: '6. Hand Off', kind: 'step', desc: 'Summarize root cause, changed files, and test output.' }
+    ],
+    'qa-only': [
+      { id: 'start-checks', title: '1. Start Checks', kind: 'step', desc: 'Run doctor.sh and read QA rules + qa-cases.md.' },
+      { id: 'preflight', title: '2. Preflight', kind: 'step', desc: 'Build, install debug app, check emulator & test account.' },
+      { id: 'qa-run', title: '3. Run QA Cases', kind: 'step', desc: 'Execute TCs, QA-nn, and AR-nn into qa-results.jsonl.' },
+      { id: 'qa-report', title: '4. HTML Report', kind: 'step', desc: 'Generate .ai-sdlc/qa/<feature>/qa-report.html.' }
+    ]
+  };
+
+  function toggleGuide() {
+    showGuide = !showGuide;
+    document.getElementById('guideBtn').classList.toggle('primary', showGuide);
+    lastHeadSig = '';
+    lastBodySig = '';
+    render();
+  }
+
+  function setGuideWf(wf) {
+    guideWorkflow = wf;
+    lastBodySig = '';
+    render();
+  }
+
+  function focusWaitingRun() {
+    if (!state) return;
+    const w = state.runs.find(r => r.status === 'waiting');
+    if (w) selectRun(w.run);
+  }
+
+  function renderGuideHtml() {
+    const steps = GUIDE_WORKFLOWS[guideWorkflow] || [];
+    const cards = [
+      { title: '1. Initialize Project', desc: 'Creates .ai-sdlc/, config.json (worktrees enabled), and AGENTS.md.', cmd: 'ai-sdlc setup' },
+      { title: '2. Launch Codex in Terminal', desc: 'Click + Codex on the right to start an interactive session in your worktree.', cmd: 'sdlc-lifecycle <feature> Figma: <url>' },
+      { title: '3. Approve Gates Here', desc: 'When an agent pauses at Gate 1, Gate 2, or Smart Pause, approve right at the top banner.', cmd: 'ai-sdlc wait design --run <name> --question "..."' },
+      { title: '4. Resume Anytime', desc: 'Continue across Codex, Claude Code, OpenCode, or Antigravity without losing state.', cmd: 'sdlc-lifecycle resume' }
+    ];
+    return '<div class="scroll-pane">' +
+      '<div class="guide-hero"><h2>How to Use Ai-SDLC</h2><p>Every feature runs inside an isolated git worktree under <code>.ai-sdlc/worktrees/&lt;run&gt;/</code>, tracks steps live in <code>events.jsonl</code>, alerts you here for Gate approvals, and includes an embedded interactive terminal.</p></div>' +
+      '<div class="guide-grid">' + cards.map(c =>
+        '<div class="guide-card"><h3>' + esc(c.title) + '</h3><p>' + esc(c.desc) + '</p>' +
+        '<div class="guide-cmd"><span>' + esc(c.cmd) + '</span><button class="btn" type="button" onclick="copyText(\\'' + esc(c.cmd) + '\\', this)">Copy</button></div></div>'
+      ).join('') + '</div>' +
+      '<div class="wf-pills">' +
+        Object.keys(GUIDE_WORKFLOWS).map(k =>
+          '<button type="button" class="wf-pill ' + (guideWorkflow === k ? 'active' : '') + '" onclick="setGuideWf(\\'' + k + '\\')">' + k + ' (' + GUIDE_WORKFLOWS[k].length + ' steps)</button>'
+        ).join('') +
+      '</div>' +
+      '<div class="guide-step-list">' + steps.map(s =>
+        '<div class="guide-step ' + s.kind + '">' +
+          '<div class="guide-step-top"><span class="guide-step-title">' + esc(s.title) + '</span>' +
+          (s.kind === 'gate' ? '<span class="tag wait">gate / decision</span>' : (s.kind === 'compact' ? '<span class="tag compact">compact</span>' : '<span class="tag">' + esc(s.id) + '</span>')) +
+          '</div>' +
+          '<div class="guide-step-desc">' + esc(s.desc) + '</div>' +
+        '</div>'
+      ).join('') + '</div>' +
+    '</div>';
   }
 
   function currentArtifacts() {
@@ -1360,10 +1648,13 @@ function renderDashboardHtml() {
   }
 
   function viewArtifact(relPath) {
+    showGuide = false;
+    document.getElementById('guideBtn').classList.remove('primary');
     selectedTab = 'artifacts';
     selectedArtifact = relPath;
     loadedArtifactKey = null;
-    lastRenderSig = '';
+    lastHeadSig = '';
+    lastBodySig = '';
     render();
   }
 
@@ -1371,7 +1662,7 @@ function renderDashboardHtml() {
     if (!decision || !String(decision).trim()) return;
     const sendCb = document.getElementById('sendToTermCb');
     const sendToTerminal = sendCb ? sendCb.checked : true;
-    await fetch('/api/decide', {
+    const res = await fetch('/api/decide', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1382,6 +1673,12 @@ function renderDashboardHtml() {
         terminalId: activeTermId,
       }),
     });
+    const out = await res.json().catch(() => ({}));
+    if (out.sentToTerminal) {
+      showToast('Sent "' + decision + '" to terminal (' + (out.terminalLabel || 'active') + ')');
+    } else {
+      showToast('Recorded "' + decision + '" in run log');
+    }
     await refresh();
   }
 
@@ -1400,12 +1697,34 @@ function renderDashboardHtml() {
     el.innerHTML = list.map(r => {
       const total = r.steps.reduce((a, s) => a + stepElapsed(s), 0);
       const subLabel = r.status === 'waiting' ? 'Decision needed' : (r.activeStep ? r.activeStep.id : r.status);
-      return '<div class="run-item ' + (r.run === selectedRun ? 'active' : '') + ' ' + (r.status === 'waiting' ? 'waiting' : '') + '" onclick="selectRun(\\'' + esc(r.run) + '\\')">' +
+      return '<div class="run-item ' + (r.run === selectedRun && !showGuide ? 'active' : '') + ' ' + (r.status === 'waiting' ? 'waiting' : '') + '" onclick="selectRun(\\'' + esc(r.run) + '\\')">' +
         '<div class="run-top"><span class="run-name"><span class="dot ' + esc(r.status) + '"></span>' + esc(r.run) + '</span>' +
         '<span class="muted" style="font-size:11px;font-variant-numeric:tabular-nums;">' + r.completedCount + '/' + r.totalSteps + '</span></div>' +
         '<div class="run-sub"><span>' + esc(subLabel) + '</span><span data-run-timer="' + esc(r.run) + '">' + fmtDur(total) + '</span></div>' +
       '</div>';
     }).join('');
+  }
+
+  function renderArtifactListOnly() {
+    const listEl = document.getElementById('artList');
+    if (!listEl) return;
+    const artifacts = currentArtifacts();
+    const q = (artFilterText || '').trim().toLowerCase();
+    const filtered = q ? artifacts.filter(a => a.path.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)) : artifacts;
+    const groups = {};
+    for (const a of filtered) {
+      const g = a.category || 'other';
+      if (!groups[g]) groups[g] = [];
+      groups[g].push(a);
+    }
+    const order = ['design', 'plan', 'handoff', 'qa-report', 'qa', 'other'];
+    const labels = { design: 'Design', plan: 'Plan', handoff: 'Handoffs', 'qa-report': 'QA Report', qa: 'QA Evidence', other: 'Other' };
+    listEl.innerHTML = order.filter(g => groups[g]).map(g =>
+      '<div class="art-group-label">' + labels[g] + '</div>' +
+      groups[g].map(a =>
+        '<button type="button" class="art-btn ' + (a.path === selectedArtifact ? 'active' : '') + '" data-path="' + esc(a.path) + '" onclick="openArtifact(\\'' + esc(a.path) + '\\', true)">' + esc(a.name) + '</button>'
+      ).join('')
+    ).join('') || '<div class="muted" style="padding:12px;font-size:12px;">No matching artifacts</div>';
   }
 
   async function openArtifact(relPath, force) {
@@ -1419,11 +1738,15 @@ function renderDashboardHtml() {
     const openLink = document.getElementById('artOpenLink');
     const url = '/api/artifact?path=' + encodeURIComponent(relPath) + (selectedRun ? '&run=' + encodeURIComponent(selectedRun) : '');
     if (openLink) openLink.href = url;
-    if (!force && loadedArtifactKey === key) return;
-    loadedArtifactKey = key;
 
     const view = document.getElementById('artBody');
     if (!view) return;
+    // Always re-populate if #artBody has no content yet (e.g. tab switch), otherwise skip if identical mtime/size.
+    const needsFill = force || loadedArtifactKey !== key || !view.dataset.loadedKey;
+    if (!needsFill) return;
+    loadedArtifactKey = key;
+    view.dataset.loadedKey = key;
+
     const lower = relPath.toLowerCase();
     if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.webp') || lower.endsWith('.gif')) {
       view.innerHTML = '<img src="' + url + '" alt="' + esc(relPath) + '" />';
@@ -1447,7 +1770,8 @@ function renderDashboardHtml() {
     selectedRun = name;
     selectedArtifact = null;
     loadedArtifactKey = null;
-    lastRenderSig = '';
+    lastHeadSig = '';
+    lastBodySig = '';
     render();
   }
 
@@ -1456,7 +1780,8 @@ function renderDashboardHtml() {
     document.getElementById('guideBtn').classList.remove('primary');
     selectedTab = tab;
     loadedArtifactKey = null;
-    lastRenderSig = '';
+    lastHeadSig = '';
+    lastBodySig = '';
     render();
   }
 
@@ -1484,28 +1809,37 @@ function renderDashboardHtml() {
       lastWaitingKey = '';
     }
 
+    const headEl = document.getElementById('centerHead');
+    const decEl = document.getElementById('decisionWrap');
+    const bodyEl = document.getElementById('centerBody');
+
     if (showGuide) {
       renderSidebar();
+      headEl.style.display = 'none';
+      decEl.style.display = 'none';
       const sig = 'guide:' + guideWorkflow;
-      if (lastRenderSig !== sig) {
-        lastRenderSig = sig;
-        document.getElementById('content').innerHTML = renderGuideHtml();
+      if (lastBodySig !== sig) {
+        lastBodySig = sig;
+        lastHeadSig = '';
+        bodyEl.innerHTML = renderGuideHtml();
       }
       return;
     }
 
     if (state.runs.length === 0) {
       renderSidebar();
-      const content = document.getElementById('content');
-      if (lastRenderSig !== 'empty') {
-        lastRenderSig = 'empty';
-        content.innerHTML = '<div class="inner"><div class="empty">' +
+      headEl.style.display = 'none';
+      decEl.style.display = 'none';
+      if (lastBodySig !== 'empty') {
+        lastBodySig = 'empty';
+        lastHeadSig = '';
+        bodyEl.innerHTML = '<div class="scroll-pane"><div class="empty">' +
           '<h2>No runs yet</h2>' +
-          '<p>Click <strong>+ Codex</strong> in the terminal below or run <code>ai-sdlc start</code>, and your worktree, stages, gates, and artifacts will appear here.</p>' +
+          '<p>Click <strong>+ Codex</strong> in the terminal panel or run <code>ai-sdlc start</code>, and your worktree, stages, gates, and artifacts will appear here.</p>' +
           '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">' +
             '<div class="cmd-box"><span>ai-sdlc start full-feature --name my-feature --feature my-feature</span>' +
-            '<button class="icon-btn" type="button" onclick="copyText(\\'ai-sdlc start full-feature --name my-feature --feature my-feature\\', this)">Copy</button></div>' +
-            '<button class="icon-btn primary" type="button" onclick="toggleGuide()">Open Visual Guide</button>' +
+            '<button class="btn" type="button" onclick="copyText(\\'ai-sdlc start full-feature --name my-feature --feature my-feature\\', this)">Copy</button></div>' +
+            '<button class="btn primary" type="button" onclick="toggleGuide()">Open Visual Guide</button>' +
           '</div>' +
         '</div></div>';
       }
@@ -1523,48 +1857,89 @@ function renderDashboardHtml() {
       selectedArtifact = artifacts[0] ? artifacts[0].path : null;
     }
 
-    const sig = JSON.stringify({
+    // 1. Update Head & Decision Card cleanly without touching #centerBody!
+    const headSig = JSON.stringify({
       run: run.run,
-      tab: selectedTab,
       status: run.status,
       completed: run.completedCount,
+      total: run.totalSteps,
+      branch: run.branch,
+      worktree: run.worktreePath,
+      active: run.activeStep ? run.activeStep.id : null,
+      tab: selectedTab,
+      artsCount: artifacts.length,
       waiting: run.waiting,
-      steps: run.steps.map(s => [s.id, s.status, s.round, s.summary, s.lastError, s.durationMs]),
-      arts: artifacts.map(a => [a.path, a.size, a.mtime]),
-      selArt: selectedArtifact
     });
-    if (sig === lastRenderSig) return;
-    lastRenderSig = sig;
+    if (headSig !== lastHeadSig) {
+      lastHeadSig = headSig;
+      const totalMs = run.steps.reduce((a, s) => a + stepElapsed(s), 0);
+      const pct = run.totalSteps > 0 ? Math.round((run.completedCount / run.totalSteps) * 100) : 0;
 
-    const totalMs = run.steps.reduce((a, s) => a + stepElapsed(s), 0);
-    const pct = run.totalSteps > 0 ? Math.round((run.completedCount / run.totalSteps) * 100) : 0;
+      headEl.style.display = 'block';
+      headEl.innerHTML =
+        '<div class="run-head">' +
+          '<div class="run-title-wrap">' +
+            '<h2>' + esc(run.run) + '</h2>' +
+            '<span class="pill">' + esc(run.workflow) + '</span>' +
+            (run.branch ? '<span class="pill">' + esc(run.branch) + '</span>' : '') +
+            (run.worktreePath ? '<span class="pill" title="' + esc(run.worktreePath) + '">worktree</span>' : '') +
+          '</div>' +
+          '<span class="status-badge ' + esc(run.status) + '"><span class="dot ' + esc(run.status) + '"></span>' + esc(run.status === 'waiting' ? 'Decision Needed' : run.status) + '</span>' +
+        '</div>' +
+        '<div class="progress-row">' +
+          '<div class="progress-track"><div class="progress-fill ' + esc(run.status) + '" style="width:' + pct + '%"></div></div>' +
+          '<span><strong>' + run.completedCount + '/' + run.totalSteps + '</strong> (' + pct + '%)</span>' +
+          '<span>Stage: <strong>' + esc(run.activeStep ? run.activeStep.id : (run.status === 'done' ? 'Complete' : run.status)) + '</strong></span>' +
+          '<span>Elapsed: <strong id="totalTimer">' + fmtDur(totalMs) + '</strong></span>' +
+        '</div>' +
+        '<div class="tabs">' +
+          '<button type="button" class="tab ' + (selectedTab === 'timeline' ? 'active' : '') + '" onclick="selectTab(\\'timeline\\')">Timeline</button>' +
+          '<button type="button" class="tab ' + (selectedTab === 'artifacts' ? 'active' : '') + '" onclick="selectTab(\\'artifacts\\')">Artifacts<span class="tab-count">' + artifacts.length + '</span></button>' +
+          '<button type="button" class="tab ' + (selectedTab === 'sessions' ? 'active' : '') + '" onclick="selectTab(\\'sessions\\')">Sessions</button>' +
+        '</div>';
 
-    let decisionHtml = '';
-    if (run.waiting) {
-      const opts = (run.waiting.options && run.waiting.options.length > 0) ? run.waiting.options : ['Approve', 'Request changes'];
-      const optBtns = opts.map((opt, idx) =>
-        '<button type="button" class="icon-btn ' + (idx === 0 ? 'warn' : '') + '" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', \\'' + esc(opt) + '\\')">' + esc(opt) + '</button>'
-      ).join('');
-      const artLink = run.waiting.artifact
-        ? '<button type="button" class="icon-btn" onclick="viewArtifact(\\'' + esc(run.waiting.artifact) + '\\')">Review ' + esc(run.waiting.artifact) + '</button>'
-        : '';
-      decisionHtml = '<div class="decision-card">' +
-        '<div class="decision-head"><span class="decision-title">Action Required — ' + esc(run.waiting.title) + ' (' + esc(run.waiting.stepId) + ')</span>' + artLink + '</div>' +
-        '<div class="decision-q">' + esc(run.waiting.question) + '</div>' +
-        '<div class="decision-actions">' +
-          optBtns +
-          '<input id="customDecisionInput" class="decision-input" type="text" placeholder="Or type custom feedback / answer…" onkeydown="if(event.key===\\'Enter\\') submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', this.value)" />' +
-          '<button type="button" class="icon-btn primary" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', document.getElementById(\\'customDecisionInput\\').value)">Send</button>' +
-        '</div>' +
-        '<div class="decision-meta">' +
-          '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="sendToTermCb" checked /> Also type reply into active terminal</label>' +
-          (run.waiting.since ? '<span>Waiting since ' + new Date(run.waiting.since).toLocaleTimeString() + '</span>' : '') +
-        '</div>' +
-      '</div>';
+      if (run.waiting) {
+        const opts = (run.waiting.options && run.waiting.options.length > 0) ? run.waiting.options : ['Approve', 'Request changes'];
+        const optBtns = opts.map((opt, idx) =>
+          '<button type="button" class="btn ' + (idx === 0 ? 'warn' : '') + '" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', \\'' + esc(opt) + '\\')">' + esc(opt) + '</button>'
+        ).join('');
+        const artLink = run.waiting.artifact
+          ? '<button type="button" class="btn" onclick="viewArtifact(\\'' + esc(run.waiting.artifact) + '\\')">Review ' + esc(run.waiting.artifact) + '</button>'
+          : '';
+        decEl.style.display = 'block';
+        decEl.innerHTML = '<div class="decision-card">' +
+          '<div class="decision-head"><span class="decision-title">Action Required — ' + esc(run.waiting.title) + ' (' + esc(run.waiting.stepId) + ')</span>' + artLink + '</div>' +
+          '<div class="decision-q">' + esc(run.waiting.question) + '</div>' +
+          '<div class="decision-actions">' +
+            optBtns +
+            '<input id="customDecisionInput" class="decision-input" type="text" placeholder="Or type custom feedback / answer…" onkeydown="if(event.key===\\'Enter\\') submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', this.value)" />' +
+            '<button type="button" class="btn primary" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', document.getElementById(\\'customDecisionInput\\').value)">Send</button>' +
+          '</div>' +
+          '<div class="decision-meta">' +
+            '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="sendToTermCb" checked /> Also type reply into active terminal</label>' +
+            (run.waiting.since ? '<span>Waiting since ' + new Date(run.waiting.since).toLocaleTimeString() + '</span>' : '') +
+          '</div>' +
+        '</div>';
+      } else {
+        decEl.style.display = 'none';
+        decEl.innerHTML = '';
+      }
     }
 
-    let bodyHtml = '';
+    // 2. Update Body cleanly:
+    //    - In Timeline tab, update only when steps change (preserve scroll).
+    //    - In Artifacts tab, NEVER destroy #artBody on poll — only update the sidebar list and refresh preview if the selected file actually changed on disk!
     if (selectedTab === 'timeline') {
+      const sig = JSON.stringify({
+        tab: 'timeline',
+        run: run.run,
+        steps: run.steps.map(s => [s.id, s.status, s.round, s.summary, s.lastError, s.durationMs]),
+      });
+      if (sig === lastBodySig) return;
+      lastBodySig = sig;
+      const prevPane = bodyEl.querySelector('.scroll-pane');
+      const prevScroll = prevPane ? prevPane.scrollTop : 0;
+
       const stepsHtml = run.steps.map(s => {
         const el = stepElapsed(s);
         const compactTag = s.type === 'compact' ? '<span class="tag compact">compact</span>' : '';
@@ -1581,80 +1956,57 @@ function renderDashboardHtml() {
           '<div class="step-time" data-step-timer="' + esc(s.id) + '">' + (el > 0 || s.status === 'running' || s.status === 'waiting' ? fmtDur(el) : '') + '</div>' +
         '</div>';
       }).join('');
-      bodyHtml = '<div class="timeline">' + stepsHtml + '</div>';
-    } else {
-      const groups = {};
-      for (const a of artifacts) {
-        const g = a.category || 'other';
-        if (!groups[g]) groups[g] = [];
-        groups[g].push(a);
-      }
-      const order = ['design', 'plan', 'handoff', 'qa-report', 'qa', 'other'];
-      const labels = { design: 'Design', plan: 'Plan', handoff: 'Handoffs', 'qa-report': 'QA Report', qa: 'QA Evidence', other: 'Other' };
-      const listHtml = order.filter(g => groups[g]).map(g =>
-        '<div class="art-group-label">' + labels[g] + '</div>' +
-        groups[g].map(a =>
-          '<button type="button" class="art-btn ' + (a.path === selectedArtifact ? 'active' : '') + '" data-path="' + esc(a.path) + '" onclick="openArtifact(\\'' + esc(a.path) + '\\', true)">' + esc(a.name) + '</button>'
-        ).join('')
-      ).join('') || '<div class="muted" style="padding:14px;font-size:12px;">No artifacts yet</div>';
-
-      bodyHtml = '<div class="art-layout">' +
-        '<div class="art-list">' + listHtml + '</div>' +
-        '<div class="art-pane">' +
-          '<div class="art-toolbar">' +
-            '<span class="art-path" id="artPath">' + esc(selectedArtifact ? '.ai-sdlc/' + selectedArtifact : 'Select a file') + '</span>' +
-            '<div style="display:flex;gap:6px;flex-shrink:0;">' +
-              '<button type="button" class="icon-btn" onclick="selectedArtifact && copyText(\\'.ai-sdlc/\\' + selectedArtifact, this)">Copy path</button>' +
-              '<a id="artOpenLink" class="icon-btn" style="text-decoration:none;" href="#" target="_blank">Open ↗</a>' +
+      bodyEl.innerHTML = '<div class="scroll-pane"><div class="timeline">' + stepsHtml + '</div></div>';
+      const newPane = bodyEl.querySelector('.scroll-pane');
+      if (newPane) newPane.scrollTop = prevScroll;
+    } else if (selectedTab === 'sessions') {
+      const shellSig = 'sessions:' + run.run;
+      if (lastBodySig !== shellSig || !document.getElementById('sessList')) {
+        lastBodySig = shellSig;
+        bodyEl.innerHTML = '<div class="sess-layout">' +
+          '<div class="sess-list" id="sessList"><div class="muted" style="padding:12px;font-size:12px;">Loading CLI sessions…</div></div>' +
+          '<div class="art-pane">' +
+            '<div class="art-toolbar">' +
+              '<span class="art-path" id="sessHead">Select a session to inspect history or resume</span>' +
+              '<div style="display:flex;gap:6px;flex-shrink:0;" id="sessActions"></div>' +
             '</div>' +
+            '<div class="sess-msgs" id="sessMsgs"><div class="muted">Pick a Codex or Claude session on the left.</div></div>' +
           '</div>' +
-          '<div class="art-body" id="artBody"><div class="muted">Select a file to preview.</div></div>' +
-        '</div>' +
-      '</div>';
-    }
-
-    const content = document.getElementById('content');
-    const scrollTop = content.scrollTop;
-    content.innerHTML = '<div class="inner">' +
-      decisionHtml +
-      '<div class="run-head"><div>' +
-        '<h2>' + esc(run.run) + '</h2>' +
-        '<div class="meta-row">' +
-          '<span>' + esc(run.workflow) + '</span>' +
-          (run.branch ? '<code>' + esc(run.branch) + '</code>' : '') +
-          (run.worktreePath ? '<code>worktree: ' + esc(run.worktreePath) + '</code>' : '') +
-        '</div>' +
-      '</div><span class="status-badge ' + esc(run.status) + '"><span class="dot ' + esc(run.status) + '"></span>' + esc(run.status === 'waiting' ? 'Decision Needed' : run.status) + '</span></div>' +
-      '<div class="progress-track"><div class="progress-fill ' + esc(run.status) + '" style="width:' + pct + '%"></div></div>' +
-      '<div class="stat-strip">' +
-        '<span>Stage <strong>' + esc(run.activeStep ? run.activeStep.id : (run.status === 'done' ? 'Complete' : run.status)) + '</strong></span>' +
-        '<span>Progress <strong>' + run.completedCount + ' of ' + run.totalSteps + '</strong> (' + pct + '%)</span>' +
-        '<span>Elapsed <strong id="totalTimer">' + fmtDur(totalMs) + '</strong></span>' +
-      '</div>' +
-      '<div class="tabs">' +
-        '<button type="button" class="tab ' + (selectedTab === 'timeline' ? 'active' : '') + '" onclick="selectTab(\\'timeline\\')">Timeline</button>' +
-        '<button type="button" class="tab ' + (selectedTab === 'artifacts' ? 'active' : '') + '" onclick="selectTab(\\'artifacts\\')">Artifacts<span class="tab-count">' + artifacts.length + '</span></button>' +
-      '</div>' +
-      bodyHtml +
-    '</div>';
-    content.scrollTop = scrollTop;
-
-    if (selectedTab === 'artifacts' && selectedArtifact) {
-      openArtifact(selectedArtifact, false);
+        '</div>';
+        loadSessionsTab();
+      }
+    } else {
+      const shellSig = 'artifacts:' + run.run;
+      if (lastBodySig !== shellSig || !document.getElementById('artBody')) {
+        lastBodySig = shellSig;
+        loadedArtifactKey = null;
+        bodyEl.innerHTML = '<div class="art-layout">' +
+          '<div class="art-side">' +
+            '<input class="art-filter" id="artFilter" type="search" placeholder="Filter files…" value="' + esc(artFilterText) + '" oninput="artFilterText=this.value; renderArtifactListOnly();" />' +
+            '<div class="art-list" id="artList"></div>' +
+          '</div>' +
+          '<div class="art-pane">' +
+            '<div class="art-toolbar">' +
+              '<span class="art-path" id="artPath">' + esc(selectedArtifact ? '.ai-sdlc/' + selectedArtifact : 'Select a file') + '</span>' +
+              '<div style="display:flex;gap:6px;flex-shrink:0;">' +
+                '<button type="button" class="btn" onclick="selectedArtifact && copyText(\\'.ai-sdlc/\\' + selectedArtifact, this)">Copy path</button>' +
+                '<a id="artOpenLink" class="btn" style="text-decoration:none;" href="#" target="_blank">Open ↗</a>' +
+              '</div>' +
+            '</div>' +
+            '<div class="art-body" id="artBody"><div class="muted">Select a file to preview.</div></div>' +
+          '</div>' +
+        '</div>';
+      }
+      renderArtifactListOnly();
+      if (selectedArtifact) {
+        openArtifact(selectedArtifact, false);
+      }
     }
   }
 
   // ---- Interactive Terminal (xterm.js + WebSocket + node-pty) ----
-  function toggleTerminalDock() {
-    dockCollapsed = !dockCollapsed;
-    const dock = document.getElementById('termDock');
-    dock.classList.toggle('collapsed', dockCollapsed);
-    document.getElementById('dockCollapseBtn').textContent = dockCollapsed ? 'Show' : 'Hide';
-    if (!dockCollapsed) fitActiveTerm();
-  }
-
   function fitActiveTerm() {
-    if (!activeTermId || dockCollapsed) return;
+    if (!activeTermId || termHidden) return;
     const entry = terms.get(activeTermId);
     if (!entry) return;
     try {
@@ -1662,7 +2014,6 @@ function renderDashboardHtml() {
       if (entry.ws && entry.ws.readyState === WebSocket.OPEN) {
         entry.ws.send(JSON.stringify({ type: 'resize', cols: entry.xterm.cols, rows: entry.xterm.rows }));
       }
-      entry.xterm.focus();
     } catch {}
   }
 
@@ -1670,10 +2021,12 @@ function renderDashboardHtml() {
     const tabsEl = document.getElementById('termTabs');
     const emptyEl = document.getElementById('termEmpty');
     const cwdEl = document.getElementById('termCwd');
+    const badgeEl = document.getElementById('termRunBadge');
     if (terms.size === 0) {
-      tabsEl.innerHTML = '<span class="muted" style="font-size:12px;">Interactive Terminal</span>';
+      tabsEl.innerHTML = '<span class="muted" style="font-size:12px;">Terminal</span>';
       if (emptyEl) emptyEl.style.display = 'flex';
-      cwdEl.textContent = '';
+      cwdEl.textContent = 'No active terminal';
+      badgeEl.textContent = '';
       return;
     }
     if (emptyEl) emptyEl.style.display = 'none';
@@ -1686,6 +2039,7 @@ function renderDashboardHtml() {
     ).join('');
     const active = terms.get(activeTermId);
     cwdEl.textContent = active ? active.cwd : '';
+    badgeEl.textContent = active ? ('PID ' + active.pid + (active.alive ? '' : ' (exited)')) : '';
   }
 
   function selectTerm(id) {
@@ -1694,7 +2048,11 @@ function renderDashboardHtml() {
       t.el.classList.toggle('active', t.id === id);
     }
     renderTermTabs();
-    setTimeout(fitActiveTerm, 20);
+    setTimeout(() => {
+      fitActiveTerm();
+      const t = terms.get(id);
+      if (t) t.xterm.focus();
+    }, 20);
   }
 
   async function closeTerm(id) {
@@ -1732,8 +2090,8 @@ function renderDashboardHtml() {
       cursorBlink: true,
       fontSize: 12.5,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      theme: { background: '#0c0c0f', foreground: '#ededf0', cursor: '#5e9cff' },
-      scrollback: 5000,
+      theme: { background: '#0b0b0e', foreground: '#ededf0', cursor: '#3b82f6' },
+      scrollback: 6000,
     });
     const fit = new FitAddon.FitAddon();
     xterm.loadAddon(fit);
@@ -1749,9 +2107,7 @@ function renderDashboardHtml() {
         ws.send(JSON.stringify({ type: 'input', data }));
       }
     });
-    ws.onopen = () => {
-      fitActiveTerm();
-    };
+    ws.onopen = () => fitActiveTerm();
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
@@ -1767,8 +2123,77 @@ function renderDashboardHtml() {
     selectTerm(meta.id);
   }
 
+  let sessionsCache = [];
+  let selectedSessionKey = null;
+
+  async function loadSessionsTab() {
+    try {
+      const res = await fetch('/api/sessions');
+      if (!res.ok) return;
+      sessionsCache = await res.json();
+      const el = document.getElementById('sessList');
+      if (!el) return;
+      if (sessionsCache.length === 0) {
+        el.innerHTML = '<div class="muted" style="padding:12px;font-size:12px;">No Codex or Claude sessions found for this project yet.</div>';
+        return;
+      }
+      if (!selectedSessionKey || !sessionsCache.some(s => (s.tool + ':' + s.id) === selectedSessionKey)) {
+        selectedSessionKey = sessionsCache[0].tool + ':' + sessionsCache[0].id;
+      }
+      el.innerHTML = sessionsCache.map(s => {
+        const key = s.tool + ':' + s.id;
+        return '<button type="button" class="sess-item ' + (key === selectedSessionKey ? 'active' : '') + '" onclick="openSession(\\'' + esc(s.tool) + '\\', \\'' + esc(s.id) + '\\')">' +
+          '<div class="sess-title">' + esc(s.title) + '</div>' +
+          '<div class="sess-meta"><span class="tag">' + esc(s.tool) + '</span><span>' + esc(s.id.slice(0, 8)) + '</span><span>' + new Date(s.updatedAt).toLocaleTimeString() + '</span></div>' +
+        '</button>';
+      }).join('');
+      const [t, id] = selectedSessionKey.split(':');
+      openSession(t, id);
+    } catch {}
+  }
+
+  async function openSession(tool, id) {
+    selectedSessionKey = tool + ':' + id;
+    document.querySelectorAll('.sess-item').forEach(b => b.classList.remove('active'));
+    const meta = sessionsCache.find(s => s.tool === tool && s.id === id);
+    const head = document.getElementById('sessHead');
+    const acts = document.getElementById('sessActions');
+    const body = document.getElementById('sessMsgs');
+    if (head) head.textContent = tool + ' · ' + id + (meta ? ' (' + meta.cwd + ')' : '');
+    if (acts) {
+      acts.innerHTML =
+        '<button type="button" class="btn primary" onclick="resumeSessionInTerminal(\\'' + esc(tool) + '\\', \\'' + esc(id) + '\\', \\'' + esc(meta ? meta.cwd : '') + '\\')">Resume in Terminal</button>' +
+        '<button type="button" class="btn" onclick="copyText(\\'' + esc(id) + '\\', this)">Copy ID</button>';
+    }
+    if (!body) return;
+    body.innerHTML = '<div class="muted">Loading history…</div>';
+    const res = await fetch('/api/sessions/messages?tool=' + encodeURIComponent(tool) + '&id=' + encodeURIComponent(id));
+    if (!res.ok) { body.innerHTML = '<div class="step-error">Could not load session history.</div>'; return; }
+    const msgs = await res.json();
+    body.innerHTML = msgs.length
+      ? msgs.map(m => '<div class="msg-bubble ' + esc(m.role) + '"><div class="msg-role">' + esc(m.role) + (m.ts ? ' · ' + new Date(m.ts).toLocaleTimeString() : '') + '</div>' + esc(m.text) + '</div>').join('')
+      : '<div class="muted">No user/assistant messages recorded in this session yet.</div>';
+    body.scrollTop = body.scrollHeight;
+  }
+
+  async function resumeSessionInTerminal(tool, id, cwd) {
+    if (termHidden) toggleTerminalDock();
+    const res = await fetch('/api/terminals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tool, resumeSessionId: id, cwd: cwd || undefined, run: selectedRun || null }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Could not resume session.');
+      return;
+    }
+    attachTerm(data);
+    showToast('Resuming ' + tool + ' session ' + id.slice(0, 8) + ' in terminal');
+  }
+
   async function launchTerminal(tool) {
-    if (dockCollapsed) toggleTerminalDock();
+    if (termHidden) toggleTerminalDock();
     const res = await fetch('/api/terminals', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1793,7 +2218,7 @@ function renderDashboardHtml() {
     } catch {}
   }
 
-  // Drag resize for terminal dock
+  // Drag resize for terminal (both Split Right & Dock Bottom modes)
   (() => {
     const resizer = document.getElementById('termResizer');
     const dock = document.getElementById('termDock');
@@ -1801,8 +2226,13 @@ function renderDashboardHtml() {
     resizer.addEventListener('mousedown', () => { dragging = true; document.body.style.userSelect = 'none'; });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
-      const h = Math.max(120, Math.min(window.innerHeight - 200, window.innerHeight - e.clientY));
-      dock.style.height = h + 'px';
+      if (layoutMode === 'bottom') {
+        const h = Math.max(140, Math.min(window.innerHeight - 180, window.innerHeight - e.clientY));
+        dock.style.height = h + 'px';
+      } else {
+        const w = Math.max(320, Math.min(window.innerWidth - 420, window.innerWidth - e.clientX));
+        dock.style.width = w + 'px';
+      }
       fitActiveTerm();
     });
     window.addEventListener('mouseup', () => {
@@ -1842,6 +2272,7 @@ function renderDashboardHtml() {
     }
   }, 1000);
 
+  applyLayoutClasses();
   refresh();
   restoreTerminals();
   setInterval(refresh, 3000);
@@ -1903,6 +2334,22 @@ function startServer() {
       return;
     }
 
+    if (reqUrl.pathname === '/api/sessions' && req.method === 'GET') {
+      const sessions = listCliSessions(projectDir);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(sessions));
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/sessions/messages' && req.method === 'GET') {
+      const tool = reqUrl.searchParams.get('tool') || 'codex';
+      const id = reqUrl.searchParams.get('id') || '';
+      const msgs = readCliSessionMessages(projectDir, tool, id);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(msgs));
+      return;
+    }
+
     if (reqUrl.pathname === '/api/decide' && req.method === 'POST') {
       try {
         const body = await readJsonBody(req);
@@ -1936,6 +2383,7 @@ function startServer() {
         fs.appendFileSync(evPath, JSON.stringify(record) + '\n', 'utf8');
 
         let sentToTerminal = false;
+        let terminalLabel = null;
         if (body.sendToTerminal) {
           let target = body.terminalId ? ptySessions.get(body.terminalId) : null;
           if (!target || !target.alive) {
@@ -1943,13 +2391,17 @@ function startServer() {
               || Array.from(ptySessions.values()).find((s) => s.alive);
           }
           if (target && target.alive) {
-            target.term.write(decision + '\r');
+            terminalLabel = target.label;
+            target.term.write(decision);
+            setTimeout(() => {
+              if (target.alive) target.term.write('\r');
+            }, 80);
             sentToTerminal = true;
           }
         }
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, decision, sentToTerminal }));
+        res.end(JSON.stringify({ ok: true, decision, sentToTerminal, terminalLabel }));
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: err.message }));
@@ -1980,7 +2432,7 @@ function startServer() {
       const id = reqUrl.searchParams.get('id') || '';
       const session = ptySessions.get(id);
       if (session) {
-        try { session.term.kill(); } catch { }
+        try { session.term.kill(); } catch {}
         ptySessions.delete(id);
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

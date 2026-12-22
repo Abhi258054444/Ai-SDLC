@@ -1,7 +1,10 @@
 # QA-author prompt
 
-Fill-in brief for the fresh QA-author subagent, dispatched by the main agent after the plan is written (and, in
-`fix` mode, the "after handoff" variant at the end of this file). Replace every `[CAPS]` placeholder. The QA-author writes test cases (TCs) only; it never writes or changes code.
+Fill-in brief for the fresh, **isolated** QA-author subagent, dispatched by the main agent after the plan is written (and, in
+`fix` mode, the "after handoff" variant at the end of this file). **Always spawn with zero inherited parent history**
+(e.g. `spawn_agent {fork_turns: "none"}` in Codex; fresh subagent with no prior images/messages in other tools) so
+QA authoring stays independent and does not inherit ~90K+ tokens of design chat or base64 screenshots. Replace every
+`[CAPS]` placeholder. The QA-author writes test cases (TCs) only; it never writes or changes code.
 
 ```
 You are the QA-author for the feature [FEATURE]. You write the test cases that QA will later run on a device.
