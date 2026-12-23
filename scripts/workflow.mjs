@@ -250,6 +250,8 @@ function foldState(events) {
     worktreePath: null,
     branch: null,
     baseBranch: null,
+    tmuxSession: null,
+    cliTool: null,
     steps: {},
     activeStepId: null,
   };
@@ -262,6 +264,8 @@ function foldState(events) {
       state.worktreePath = ev.worktreePath || null;
       state.branch = ev.branch || null;
       state.baseBranch = ev.baseBranch || null;
+      state.tmuxSession = ev.tmuxSession || null;
+      state.cliTool = ev.cliTool || null;
     } else if (ev.type === 'worktree.removed') {
       state.worktreePath = null;
     } else if (ev.type === 'step.started') {
@@ -353,6 +357,43 @@ function cmdVerify(positionals, flags) {
   printJson({ ok: true, name: result.workflow.name, steps: result.workflow.steps.length, path: filePath });
 }
 
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+function hasTmux() {
+  const res = spawnSync('tmux', ['-V'], { stdio: 'ignore' });
+  return !res.error && res.status === 0;
+}
+
+function tmuxSessionName(runName) {
+  return `ai-sdlc-${String(runName).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+}
+
+function tmuxHasSession(sessionName) {
+  if (!sessionName || !hasTmux()) return false;
+  const res = spawnSync('tmux', ['has-session', '-t', sessionName], { stdio: 'ignore' });
+  return !res.error && res.status === 0;
+}
+
+function openBrowser(url) {
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+  try {
+    spawn(cmd, [url], { detached: true, stdio: 'ignore' }).unref();
+  } catch {
+    // Non-fatal; URL is printed to stdout.
+  }
+}
+
+async function waitForDashboard(port, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await isDashboardRunning(port)) return true;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return false;
+}
+
 function isDashboardRunning(port) {
   return new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port, path: '/api/runs', timeout: 250 }, (res) => {
@@ -367,7 +408,7 @@ function isDashboardRunning(port) {
   });
 }
 
-async function maybeStartDashboard(projectDir, config, flags) {
+async function maybeStartDashboard(projectDir, config, flags, runName = null) {
   if (flags['no-dashboard'] || process.env.AI_SDLC_NO_DASHBOARD === '1' || config.autoOpenDashboard === false) {
     return null;
   }
@@ -375,19 +416,22 @@ async function maybeStartDashboard(projectDir, config, flags) {
   if (!fs.existsSync(dashboardScript)) return null;
   const rawPort = flags.port !== undefined ? Number(flags.port) : Number(config.dashboardPort || 4321);
   const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort < 65536 ? rawPort : 4321;
-  const url = `http://127.0.0.1:${port}`;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const targetUrl = runName ? `${baseUrl}/?run=${encodeURIComponent(runName)}` : baseUrl;
   const alreadyUp = await isDashboardRunning(port);
   if (!alreadyUp) {
     try {
-      spawn(process.execPath, [dashboardScript, '--port', String(port), '--project', projectDir, '--open'], {
+      spawn(process.execPath, [dashboardScript, '--port', String(port), '--project', projectDir], {
         detached: true,
         stdio: 'ignore',
       }).unref();
+      await waitForDashboard(port, 4000);
     } catch {
       return null;
     }
   }
-  return url;
+  openBrowser(targetUrl);
+  return targetUrl;
 }
 
 async function cmdInit(positionals, flags) {
@@ -486,6 +530,32 @@ async function cmdInit(positionals, flags) {
     fail(`Unsupported --cli "${cliTool}". Use codex, claude, or opencode.`);
   }
 
+  const targetDir = worktreePath || projectDir;
+  const reqHint = requestFile
+    ? ` Read requirements from ${requestFile}.`
+    : '';
+  const skillPrefix = cliTool === 'claude' ? '/ai-sdlc:sdlc-lifecycle' : 'sdlc-lifecycle';
+  const kickoffPrompt = `${skillPrefix} Continue started run --run ${runName} (worktree already created; do NOT call ai-sdlc start again).${reqHint}`;
+
+  let tmuxSession = null;
+  if (cliTool && hasTmux()) {
+    const candidate = tmuxSessionName(runName);
+    if (tmuxHasSession(candidate)) {
+      fail(`tmux session "${candidate}" already exists. Attach with "ai-sdlc attach --run ${runName}" or pick a new --name.`);
+    }
+    const cliArgs = cliTool === 'opencode' ? ['--prompt', kickoffPrompt] : [kickoffPrompt];
+    const shellCmd = [cliTool, ...cliArgs].map(shellQuote).join(' ');
+    const createRes = spawnSync('tmux', ['new-session', '-d', '-s', candidate, '-c', targetDir, shellCmd], {
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+    if (createRes.error || createRes.status !== 0) {
+      fail(`Failed to start tmux session "${candidate}": ${(createRes.stderr || createRes.error?.message || '').toString().trim()}`);
+    }
+    spawnSync('tmux', ['set-option', '-t', candidate, 'mouse', 'on'], { stdio: 'ignore' });
+    tmuxSession = candidate;
+  }
+
   appendEvent(projectDir, runName, {
     type: 'run.started',
     run: runName,
@@ -496,15 +566,11 @@ async function cmdInit(positionals, flags) {
     branch,
     baseBranch,
     ...(requestFile ? { requestFile } : {}),
+    ...(cliTool ? { cliTool } : {}),
+    ...(tmuxSession ? { tmuxSession } : {}),
   });
 
-  const dashboardUrl = await maybeStartDashboard(projectDir, config, flags);
-  const targetDir = worktreePath || projectDir;
-  const reqHint = requestFile
-    ? ` Read requirements from ${requestFile}.`
-    : '';
-  const skillPrefix = cliTool === 'claude' ? '/ai-sdlc:sdlc-lifecycle' : 'sdlc-lifecycle';
-  const kickoffPrompt = `${skillPrefix} Continue started run --run ${runName} (worktree already created; do NOT call ai-sdlc start again).${reqHint}`;
+  const dashboardUrl = await maybeStartDashboard(projectDir, config, flags, runName);
 
   printJson({
     ok: true,
@@ -515,11 +581,13 @@ async function cmdInit(positionals, flags) {
     ...(requestFile ? { requestFile } : {}),
     ...(dashboardUrl ? { dashboardUrl } : {}),
     ...(cliTool ? { cli: cliTool, kickoffPrompt } : {}),
+    ...(tmuxSession ? { tmuxSession, attachCmd: `ai-sdlc attach --run ${runName}` } : {}),
     totalSteps: check.workflow.steps.length,
     nextCmd: `ai-sdlc next --run ${runName}`,
   });
 
-  if (cliTool) {
+  if (cliTool && !tmuxSession) {
+    process.stderr.write(`Note: tmux not found; running "${cliTool}" in this terminal instead.\n`);
     const args = cliTool === 'opencode' ? ['--prompt', kickoffPrompt] : [kickoffPrompt];
     const res = spawnSync(cliTool, args, { cwd: targetDir, stdio: 'inherit' });
     if (res.error) {
@@ -772,7 +840,31 @@ function cmdDone(positionals, flags) {
       fail(reason, { retryable: true, rejections, missingFiles, verifyError });
     }
 
-    appendEvent(projectDir, runName, { type: 'step.completed', stepId, round, summary });
+    const completedEv = appendEvent(projectDir, runName, { type: 'step.completed', stepId, round, summary });
+    if (step.type === 'compact') {
+      const nextState = foldState([...events, completedEv]);
+      const nextPick = pickNextStep(check.workflow, nextState);
+      const nextStepId = nextPick && nextPick.kind === 'step' ? nextPick.step.id : null;
+      const handoffFile = Array.isArray(step.requireFiles) && step.requireFiles[0]
+        ? expandTemplate(step.requireFiles[0], state.vars)
+        : null;
+      const skillPrefix = state.cliTool === 'claude' ? '/ai-sdlc:sdlc-lifecycle' : 'sdlc-lifecycle';
+      const resumePrompt = nextStepId && handoffFile
+        ? `${skillPrefix} Resume run --run ${runName} from ${nextStepId} reading ONLY ${handoffFile}.`
+        : null;
+      printJson({
+        ok: true,
+        run: runName,
+        stepId,
+        status: 'pass',
+        round,
+        phaseBoundary: true,
+        handoffFile,
+        nextStepId,
+        resumePrompt,
+      });
+      return;
+    }
     printJson({ ok: true, run: runName, stepId, status: 'pass', round });
     return;
   }
@@ -829,14 +921,41 @@ function cmdStatus(flags) {
   process.stdout.write(lines.join('\n') + '\n');
 }
 
+function cmdAttach(flags) {
+  const projectDir = resolveProjectDir(flags.project);
+  const runName = flags.run;
+  if (!isSafeName(runName)) fail('Provide --run <run-name>.');
+  if (!hasTmux()) fail('tmux is not installed. Install it first (e.g. brew install tmux).');
+  const events = readEvents(projectDir, runName);
+  const state = foldState(events);
+  const session = state.tmuxSession || tmuxSessionName(runName);
+  if (!tmuxHasSession(session)) {
+    fail(`No live tmux session "${session}" found for run "${runName}".`);
+  }
+  const res = spawnSync('tmux', ['attach-session', '-t', session], { stdio: 'inherit' });
+  if (typeof res.status === 'number' && res.status !== 0) {
+    process.exit(res.status);
+  }
+}
+
 function cmdCleanup(flags) {
   const projectDir = resolveProjectDir(flags.project);
   const runName = flags.run;
   if (!isSafeName(runName)) fail('Provide --run <run-name>.');
   const events = readEvents(projectDir, runName);
   const state = foldState(events);
+  const tmuxAlive = state.tmuxSession ? tmuxHasSession(state.tmuxSession) : false;
+  if (flags['kill-session'] && tmuxAlive) {
+    spawnSync('tmux', ['kill-session', '-t', state.tmuxSession], { stdio: 'ignore' });
+  }
   if (!state.worktreePath) {
-    printJson({ ok: true, run: runName, removed: false, message: 'No active worktree for this run.' });
+    printJson({
+      ok: true,
+      run: runName,
+      removed: false,
+      message: 'No active worktree for this run.',
+      ...(state.tmuxSession ? { tmuxSession: state.tmuxSession, tmuxAlive: flags['kill-session'] ? false : tmuxAlive } : {}),
+    });
     return;
   }
   const forceFlag = flags.force ? ' --force' : '';
@@ -850,7 +969,14 @@ function cmdCleanup(flags) {
     fail(`Failed to remove worktree: ${(err.stderr || err.message || '').toString().trim()}`);
   }
   appendEvent(projectDir, runName, { type: 'worktree.removed', worktreePath: state.worktreePath });
-  printJson({ ok: true, run: runName, removed: true, worktreePath: state.worktreePath, branch: state.branch });
+  printJson({
+    ok: true,
+    run: runName,
+    removed: true,
+    worktreePath: state.worktreePath,
+    branch: state.branch,
+    ...(state.tmuxSession ? { tmuxSession: state.tmuxSession, tmuxAlive: flags['kill-session'] ? false : tmuxAlive } : {}),
+  });
 }
 
 async function main() {
@@ -865,9 +991,10 @@ async function main() {
     case 'decide': return cmdDecide(positionals, flags);
     case 'done': return cmdDone(positionals, flags);
     case 'status': return cmdStatus(flags);
+    case 'attach': return cmdAttach(flags);
     case 'cleanup': return cmdCleanup(flags);
     default:
-      fail('Usage: workflow.mjs <list | verify <wf> | init <wf> --name <run> [--worktree] | next --run <run> | done <step> --run <run> | status --run <run> | cleanup --run <run>>');
+      fail('Usage: workflow.mjs <list | verify <wf> | init <wf> --name <run> [--worktree] | next --run <run> | done <step> --run <run> | status --run <run> | attach --run <run> | cleanup --run <run>>');
   }
 }
 

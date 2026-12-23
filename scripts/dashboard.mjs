@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
-import { execSync, spawn } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -184,6 +184,17 @@ function classifyArtifact(relPath) {
   return 'other';
 }
 
+function hasTmux() {
+  const res = spawnSync('tmux', ['-V'], { stdio: 'ignore' });
+  return !res.error && res.status === 0;
+}
+
+function tmuxHasSession(sessionName) {
+  if (!sessionName || !isSafeName(sessionName) || !hasTmux()) return false;
+  const res = spawnSync('tmux', ['has-session', '-t', sessionName], { stdio: 'ignore' });
+  return !res.error && res.status === 0;
+}
+
 function buildRunSummary(projectDir, aiDir, runDirName) {
   const eventsPath = path.join(aiDir, 'runs', runDirName, 'events.jsonl');
   const events = parseEvents(eventsPath);
@@ -195,6 +206,8 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
   let worktreePath = null;
   let branch = null;
   let baseBranch = null;
+  let tmuxSession = null;
+  let cliTool = null;
   let startedAt = events[0].ts || null;
   let lastEventAt = events[events.length - 1].ts || startedAt;
 
@@ -210,6 +223,8 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
       worktreePath = ev.worktreePath || null;
       branch = ev.branch || null;
       baseBranch = ev.baseBranch || null;
+      tmuxSession = ev.tmuxSession || null;
+      cliTool = ev.cliTool || null;
       startedAt = ev.ts || startedAt;
     } else if (ev.type === 'worktree.removed') {
       worktreePath = null;
@@ -423,6 +438,9 @@ function buildRunSummary(projectDir, aiDir, runDirName) {
     branch,
     baseBranch,
     worktreePath,
+    tmuxSession,
+    cliTool,
+    tmuxAlive: tmuxSession ? tmuxHasSession(tmuxSession) : false,
     steps,
     artifacts,
   };
@@ -597,6 +615,63 @@ function cleanUserText(raw) {
     .trim();
 }
 
+function readSessionTokenStats(raw, tool) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let lastUsage = null;
+  let polls = 0;
+  let claudeIn = 0;
+  let claudeCached = 0;
+  let claudeOut = 0;
+  let sawClaudeUsage = false;
+
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let ev;
+    try { ev = JSON.parse(line); } catch { continue; }
+    if (!ev || typeof ev !== 'object') continue;
+    if (tool === 'codex') {
+      const p = ev.payload;
+      if (!p || typeof p !== 'object') continue;
+      if (ev.type === 'event_msg' && p.type === 'token_count' && p.info && p.info.total_token_usage) {
+        lastUsage = p.info.total_token_usage;
+      } else if (ev.type === 'response_item' && p.type === 'function_call' && p.name === 'wait_agent') {
+        polls += 1;
+      }
+    } else if (tool === 'claude') {
+      const usage = ev.message && ev.message.usage;
+      if (usage && typeof usage === 'object') {
+        const inp = Number(usage.input_tokens) || 0;
+        const cached = Number(usage.cache_read_input_tokens) || 0;
+        const out = Number(usage.output_tokens) || 0;
+        claudeIn += inp;
+        claudeCached += cached;
+        claudeOut += out;
+        sawClaudeUsage = true;
+      }
+    }
+  }
+
+  if (tool === 'codex') {
+    if (!lastUsage) return null;
+    const input = Number(lastUsage.input_tokens) || 0;
+    const cached = Number(lastUsage.cached_input_tokens) || 0;
+    const output = Number(lastUsage.output_tokens) || 0;
+    const total = Number(lastUsage.total_tokens) || (input + output);
+    return { total, cached, uncached: Math.max(0, input - cached), output, polls };
+  }
+  if (tool === 'claude') {
+    if (!sawClaudeUsage) return null;
+    return {
+      total: claudeIn + claudeCached + claudeOut,
+      cached: claudeCached,
+      uncached: claudeIn,
+      output: claudeOut,
+      polls: 0,
+    };
+  }
+  return null;
+}
+
 function listCliSessions(projectDir) {
   const home = process.env.HOME || '';
   const projNorm = path.resolve(projectDir);
@@ -641,6 +716,7 @@ function listCliSessions(projectDir) {
         startedAt: startedAt || updatedAt,
         updatedAt,
         size: stat.size,
+        tokenStats: readSessionTokenStats(raw, 'codex'),
         file,
       });
     }
@@ -685,6 +761,7 @@ function listCliSessions(projectDir) {
           startedAt: updatedAt,
           updatedAt,
           size: stat.size,
+          tokenStats: readSessionTokenStats(raw, 'claude'),
           file,
         });
       }
@@ -741,6 +818,19 @@ function createTerminalSession(projectDir, aiDir, opts = {}) {
   const tool = ['codex', 'claude', 'opencode', 'zsh'].includes(opts.tool) ? opts.tool : 'zsh';
   const runName = opts.run && isSafeName(opts.run) ? opts.run : null;
   const resumeSessionId = opts.resumeSessionId && isSafeName(opts.resumeSessionId) ? opts.resumeSessionId : null;
+  const tmuxSession = opts.tmuxSession && isSafeName(opts.tmuxSession) ? opts.tmuxSession : null;
+
+  if (tmuxSession) {
+    if (!tmuxHasSession(tmuxSession)) {
+      throw new Error(`tmux session "${tmuxSession}" is not running.`);
+    }
+    for (const existing of ptySessions.values()) {
+      if (existing.alive && existing.tmuxSession === tmuxSession) {
+        return existing;
+      }
+    }
+  }
+
   let cwd = projectDir;
   if (opts.cwd && typeof opts.cwd === 'string' && fs.existsSync(opts.cwd) && path.resolve(opts.cwd).startsWith(path.resolve(projectDir))) {
     cwd = path.resolve(opts.cwd);
@@ -754,23 +844,34 @@ function createTerminalSession(projectDir, aiDir, opts = {}) {
   const cols = Number.isInteger(opts.cols) && opts.cols > 10 ? opts.cols : 100;
   const rows = Number.isInteger(opts.rows) && opts.rows > 4 ? opts.rows : 30;
   const id = `term-${nextTermSeq++}`;
-  const label = resumeSessionId
-    ? `${tool} · ${resumeSessionId.slice(0, 8)}`
-    : runName ? `${tool} · ${runName}` : tool;
+  const label = tmuxSession
+    ? (runName ? `${tool} · ${runName}` : tmuxSession)
+    : resumeSessionId
+      ? `${tool} · ${resumeSessionId.slice(0, 8)}`
+      : runName ? `${tool} · ${runName}` : tool;
 
-  const term = pty.spawn(shell, ['-il'], {
-    name: 'xterm-256color',
-    cols,
-    rows,
-    cwd,
-    env: { ...process.env, TERM: 'xterm-256color' },
-  });
+  const term = tmuxSession
+    ? pty.spawn('tmux', ['attach-session', '-t', tmuxSession], {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd,
+        env: { ...process.env, TERM: 'xterm-256color' },
+      })
+    : pty.spawn(shell, ['-il'], {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd,
+        env: { ...process.env, TERM: 'xterm-256color' },
+      });
 
   const session = {
     id,
     tool,
     label,
     run: runName,
+    tmuxSession,
     cwd,
     pid: term.pid,
     alive: true,
@@ -798,7 +899,7 @@ function createTerminalSession(projectDir, aiDir, opts = {}) {
     }
   });
 
-  if (tool !== 'zsh') {
+  if (!tmuxSession && tool !== 'zsh') {
     setTimeout(() => {
       if (session.alive) {
         if (tool === 'codex' && resumeSessionId) {
@@ -822,6 +923,7 @@ function serializeTerm(s) {
     tool: s.tool,
     label: s.label,
     run: s.run,
+    tmuxSession: s.tmuxSession || null,
     cwd: s.cwd,
     pid: s.pid,
     alive: s.alive,
@@ -1388,7 +1490,10 @@ function renderDashboardHtml() {
 <script src="/vendor/addon-fit.js"></script>
 <script>
   let state = null;
-  let selectedRun = null;
+  const initialParams = new URLSearchParams(window.location.search);
+  let selectedRun = initialParams.get('run') || null;
+  const autoAttachedSessions = new Set();
+  let terminalsRestored = false;
   let selectedTab = 'timeline';
   let selectedArtifact = null;
   let loadedArtifactKey = null;
@@ -1658,6 +1763,30 @@ function renderDashboardHtml() {
     render();
   }
 
+  async function submitDecision(runName, stepId, decision) {
+    if (!decision || !String(decision).trim()) return;
+    const sendCb = document.getElementById('sendToTermCb');
+    const sendToTerminal = sendCb ? sendCb.checked : true;
+    const res = await fetch('/api/decide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        run: runName,
+        stepId,
+        decision: String(decision).trim(),
+        sendToTerminal,
+        terminalId: activeTermId,
+      }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (out.sentToTerminal) {
+      showToast('Sent "' + decision + '" to terminal (' + (out.terminalLabel || 'active') + ')');
+    } else {
+      showToast('Recorded "' + decision + '" in run log');
+    }
+    await refresh();
+  }
+
   function renderSidebar() {
     if (!state) return;
     document.getElementById('runCount').textContent = state.runs.length;
@@ -1828,6 +1957,13 @@ function renderDashboardHtml() {
     renderSidebar();
 
     const run = state.runs.find(r => r.run === selectedRun);
+    const hasAttachedTmux = run.tmuxSession
+      ? Array.from(terms.values()).some(t => t.alive && t.tmuxSession === run.tmuxSession)
+      : false;
+    if (terminalsRestored && run.tmuxSession && run.tmuxAlive && !hasAttachedTmux && !autoAttachedSessions.has(run.tmuxSession)) {
+      autoAttachedSessions.add(run.tmuxSession);
+      attachTmuxSession(run.run, run.tmuxSession, run.cliTool || 'codex');
+    }
     const artifacts = currentArtifacts();
     if (!selectedArtifact || !artifacts.some(a => a.path === selectedArtifact)) {
       selectedArtifact = artifacts[0] ? artifacts[0].path : null;
@@ -1841,6 +1977,8 @@ function renderDashboardHtml() {
       total: run.totalSteps,
       branch: run.branch,
       worktree: run.worktreePath,
+      tmuxAlive: Boolean(run.tmuxAlive),
+      hasAttachedTmux,
       active: run.activeStep ? run.activeStep.id : null,
       tab: selectedTab,
       artsCount: artifacts.length,
@@ -1859,6 +1997,9 @@ function renderDashboardHtml() {
             '<span class="pill">' + esc(run.workflow) + '</span>' +
             (run.branch ? '<span class="pill">' + esc(run.branch) + '</span>' : '') +
             (run.worktreePath ? '<span class="pill" title="' + esc(run.worktreePath) + '">worktree</span>' : '') +
+            (run.tmuxSession && run.tmuxAlive && !hasAttachedTmux
+              ? '<button type="button" class="btn" onclick="attachTmuxSession(\\'' + esc(run.run) + '\\', \\'' + esc(run.tmuxSession) + '\\', \\'' + esc(run.cliTool || 'codex') + '\\')">Attach Terminal</button>'
+              : '') +
           '</div>' +
           '<span class="status-badge ' + esc(run.status) + '"><span class="dot ' + esc(run.status) + '"></span>' + esc(run.status === 'waiting' ? 'Decision Needed' : run.status) + '</span>' +
         '</div>' +
@@ -1876,8 +2017,8 @@ function renderDashboardHtml() {
 
       if (run.waiting) {
         const opts = (run.waiting.options && run.waiting.options.length > 0) ? run.waiting.options : ['Approve', 'Request changes'];
-        const optChips = opts.map((opt) =>
-          '<span class="tag wait">' + esc(opt) + '</span>'
+        const optBtns = opts.map((opt, idx) =>
+          '<button type="button" class="btn ' + (idx === 0 ? 'warn' : '') + '" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', \\'' + esc(opt) + '\\')">' + esc(opt) + '</button>'
         ).join('');
         const artLink = run.waiting.artifact
           ? '<button type="button" class="btn" onclick="viewArtifact(\\'' + esc(run.waiting.artifact) + '\\')">Review ' + esc(run.waiting.artifact) + '</button>'
@@ -1887,11 +2028,12 @@ function renderDashboardHtml() {
           '<div class="decision-head"><span class="decision-title">Action Required — ' + esc(run.waiting.title) + ' (' + esc(run.waiting.stepId) + ')</span>' + artLink + '</div>' +
           '<div class="decision-q">' + esc(run.waiting.question) + '</div>' +
           '<div class="decision-actions">' +
-            '<span style="font-size:11.5px;color:var(--text-2);margin-right:2px;">Options:</span>' +
-            optChips +
+            optBtns +
+            '<input id="customDecisionInput" class="decision-input" type="text" placeholder="Or type custom feedback / answer…" onkeydown="if(event.key===\\'Enter\\') submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', this.value)" />' +
+            '<button type="button" class="btn primary" onclick="submitDecision(\\'' + esc(run.run) + '\\', \\'' + esc(run.waiting.stepId) + '\\', document.getElementById(\\'customDecisionInput\\').value)">Send</button>' +
           '</div>' +
           '<div class="decision-meta">' +
-            '<span>Reply in your AI chat/tool (Claude Code, OpenCode, Antigravity, or Codex) to continue.</span>' +
+            '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="sendToTermCb" checked /> Also type reply into active terminal</label>' +
             (run.waiting.since ? '<span>Waiting since ' + new Date(run.waiting.since).toLocaleTimeString() + '</span>' : '') +
           '</div>' +
         '</div>';
@@ -2045,6 +2187,8 @@ function renderDashboardHtml() {
     } else {
       renderTermTabs();
     }
+    lastHeadSig = '';
+    if (state) render();
   }
 
   function attachTerm(meta) {
@@ -2101,6 +2245,21 @@ function renderDashboardHtml() {
   let sessionsCache = [];
   let selectedSessionKey = null;
 
+  function fmtTokens(n) {
+    if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return String(n);
+  }
+
+  function fmtTokenStats(st) {
+    if (!st) return '<span class="muted">—</span>';
+    return 'Total: ' + fmtTokens(st.total) +
+      ' · C/U: ' + fmtTokens(st.cached) + '/' + fmtTokens(st.uncached) +
+      ' · Out: ' + fmtTokens(st.output) +
+      ' · Polls: ' + (st.polls || 0);
+  }
+
   async function loadSessionsTab() {
     try {
       const res = await fetch('/api/sessions');
@@ -2120,6 +2279,7 @@ function renderDashboardHtml() {
         return '<button type="button" class="sess-item ' + (key === selectedSessionKey ? 'active' : '') + '" onclick="openSession(\\'' + esc(s.tool) + '\\', \\'' + esc(s.id) + '\\')">' +
           '<div class="sess-title">' + esc(s.title) + '</div>' +
           '<div class="sess-meta"><span class="tag">' + esc(s.tool) + '</span><span>' + esc(s.id.slice(0, 8)) + '</span><span>' + new Date(s.updatedAt).toLocaleTimeString() + '</span></div>' +
+          '<div class="sess-meta" style="margin-top:4px;font-size:11px;opacity:0.85;">' + fmtTokenStats(s.tokenStats) + '</div>' +
         '</button>';
       }).join('');
       const [t, id] = selectedSessionKey.split(':');
@@ -2182,15 +2342,35 @@ function renderDashboardHtml() {
     attachTerm(data);
   }
 
+  async function attachTmuxSession(runName, tmuxSession, tool) {
+    if (termHidden) toggleTerminalDock();
+    const res = await fetch('/api/terminals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tool: tool || 'codex', run: runName || null, tmuxSession }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Could not attach to tmux session.');
+      return;
+    }
+    attachTerm(data);
+    lastHeadSig = '';
+    render();
+  }
+
   async function restoreTerminals() {
     try {
       const res = await fetch('/api/terminals');
-      if (!res.ok) return;
-      const list = await res.json();
-      for (const meta of list) {
-        if (meta.alive) attachTerm(meta);
+      if (res.ok) {
+        const list = await res.json();
+        for (const meta of list) {
+          if (meta.alive) attachTerm(meta);
+        }
       }
     } catch {}
+    terminalsRestored = true;
+    if (state) render();
   }
 
   // Drag resize for terminal (both Split Right & Dock Bottom modes)

@@ -33,7 +33,7 @@ check_manifest_names() {
     const r=f=>JSON.parse(require("fs").readFileSync(f,"utf8"));
     const a=require("assert");
     for (const f of [".claude-plugin/plugin.json",".antigravity-plugin/plugin.json",".codex-plugin/plugin.json","package.json"]) {
-      const j=r(f); a.strictEqual(j.name,"ai-sdlc",f); a.strictEqual(j.version,"1.9.8",f);
+      const j=r(f); a.strictEqual(j.name,"ai-sdlc",f); a.strictEqual(j.version,"1.9.9",f);
     }
     const m=r(".claude-plugin/marketplace.json");
     a.strictEqual(m.name,"ai-sdlc"); a.strictEqual(m.plugins.length,2);
@@ -91,7 +91,7 @@ check_skill_frontmatter() {
 check_rules_complete() {
   local f="$REPO/skills/sdlc-lifecycle/references/lifecycle-rules.md" i w ok=1
   [ -f "$f" ] || { fail "missing $f"; return; }
-  [ "$(head -1 "$f")" = "<!-- ai-sdlc lifecycle rules v1.9.8 -->" ] || { fail "stamp line"; ok=0; }
+  [ "$(head -1 "$f")" = "<!-- ai-sdlc lifecycle rules v1.9.9 -->" ] || { fail "stamp line"; ok=0; }
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     grep -qE "^$i\. \*\*[^*]+\*\*" "$f" || { fail "rule $i missing or not bold-titled"; ok=0; }
   done
@@ -294,7 +294,7 @@ v1.2.1 1.2.1 0
 1.10.0 1.9.9 1
 2.0.0 1.99.99 1
 v1.2.1-rc1 1.2.1 0
-1.2.1 v1.9.8 -1
+1.2.1 v1.9.9 -1
 CASES
   [ "$ok" = 1 ] && pass
 }
@@ -342,7 +342,7 @@ check_doctor_tool_filter() {
   rm -rf "$bin"; mkdir -p "$bin"
   cat > "$bin/claude" <<'FAKE'
 #!/bin/bash
-echo '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.9.8","scope":"user","enabled":true}]'
+echo '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.9.9","scope":"user","enabled":true}]'
 FAKE
   printf '#!/bin/bash\nexit 3\n' > "$bin/agy"
   chmod +x "$bin/claude" "$bin/agy"
@@ -360,7 +360,7 @@ FAKE
   if [ "$rc" = 2 ]; then pass; else fail "--tool bogus rc=$rc (want 2)"; fi
 }
 
-# doctor: OpenCode rejects prefix-matched tags (#v7.0.20, #v1.9.8-rc1), accepts my-superpowers@ boundary and
+# doctor: OpenCode rejects prefix-matched tags (#v7.0.20, #v1.9.9-rc1), accepts my-superpowers@ boundary and
 # delimited specs, and fails on duplicate/wrong ai-sdlc@ specs
 check_doctor_opencode_edge_cases() {
   local dir bin out rc
@@ -368,12 +368,12 @@ check_doctor_opencode_edge_cases() {
   rm -rf "$bin"; mkdir -p "$bin"
   chmod +x "$bin" 2>/dev/null || true
 
-  # 1. prefix/substring false match (#v7.0.20 and #v1.9.8-rc1)
+  # 1. prefix/substring false match (#v7.0.20 and #v1.9.9-rc1)
   cat > "$bin/opencode" <<'FAKE'
 #!/bin/bash
 printf '%s\n' \
   'superpowers@git+https://github.com/obra/superpowers.git#v7.0.20' \
-  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8-rc1'
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9-rc1'
 FAKE
   chmod +x "$bin/opencode"
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
@@ -387,7 +387,7 @@ FAKE
   cat > "$bin/opencode" <<'FAKE'
 #!/bin/bash
 printf '%s\n' \
-  '("my-superpowers@git+https://example.com/x.git", "superpowers@git+https://github.com/obra/superpowers.git#v7.0.2", "ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8")'
+  '("my-superpowers@git+https://example.com/x.git", "superpowers@git+https://github.com/obra/superpowers.git#v7.0.2", "ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9")'
 FAKE
   chmod +x "$bin/opencode"
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
@@ -402,7 +402,7 @@ FAKE
 #!/bin/bash
 printf '%s\n' \
   'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
-  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9' \
   'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v0.9.0'
 FAKE
   chmod +x "$bin/opencode"
@@ -417,8 +417,8 @@ FAKE
 #!/bin/bash
 printf '%s\n' \
   'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
-  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8' \
-  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8'
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9' \
+  'ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9'
 FAKE
   chmod +x "$bin/opencode"
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI=/nonexistent AI_SDLC_OPENCODE_CLI="$bin/opencode" \
@@ -462,7 +462,7 @@ check_doctor_agy_local_source() {
   rm -rf "$bin"; mkdir -p "$bin"
   cat > "$bin/agy" <<'FAKE'
 #!/bin/bash
-echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.9.8","source":"antigravity","path":"/tmp/ai"}]'
+echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.9.9","source":"antigravity","path":"/tmp/ai"}]'
 FAKE
   chmod +x "$bin/agy"
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
@@ -474,7 +474,7 @@ FAKE
 
   cat > "$bin/agy" <<'FAKE'
 #!/bin/bash
-echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity-plugins-partners"},{"name":"ai-sdlc","enabled":true,"version":"1.9.8","source":"antigravity"}]'
+echo '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity-plugins-partners"},{"name":"ai-sdlc","enabled":true,"version":"1.9.9","source":"antigravity"}]'
 FAKE
   out=$(AI_SDLC_CLAUDE_CLI=/nonexistent AI_SDLC_AGY_CLI="$bin/agy" AI_SDLC_OPENCODE_CLI=/nonexistent \
     bash "$DOCTOR" --tool antigravity "$dir" 2>&1); rc=$?
@@ -491,7 +491,7 @@ check_doctor_codex_cases() {
 if [ "$1 $2 $3" = "mcp list --json" ]; then
   echo '[{"name":"figma-bridge","enabled":true}]'
 else
-  echo '{"installed":[{"pluginId":"superpowers@ai-sdlc","name":"superpowers","version":"7.0.2","installed":true,"enabled":true},{"pluginId":"ai-sdlc@ai-sdlc","name":"ai-sdlc","version":"1.9.8","installed":true,"enabled":true}]}'
+  echo '{"installed":[{"pluginId":"superpowers@ai-sdlc","name":"superpowers","version":"7.0.2","installed":true,"enabled":true},{"pluginId":"ai-sdlc@ai-sdlc","name":"ai-sdlc","version":"1.9.9","installed":true,"enabled":true}]}'
 fi
 FAKE
   chmod +x "$bin/codex"
@@ -992,7 +992,7 @@ WANT
 )
   got=$(grep '^+ ' <<<"$out")
   [ "$rc" = 0 ] || { fail "rc=$rc"; echo "$out"; return; }
-  [ "$v" = 1.9.8 ] || { fail "plugin version $v"; return; }
+  [ "$v" = 1.9.9 ] || { fail "plugin version $v"; return; }
   [ "$got" = "$want" ] || { fail "printed commands differ"; diff <(echo "$want") <(echo "$got"); return; }
   [ "$before" = "$after" ] || { fail "real tool state changed"; diff <(echo "$before") <(echo "$after"); return; }
   grep -vE '^(claude plugin list --json|claude plugin marketplace list --json|agy plugin list --json|opencode plugin list|codex plugin list --marketplace ai-sdlc --json|codex plugin marketplace list --json|codex mcp list --json)$' \
@@ -1033,7 +1033,7 @@ check_install_yes_stubs() {
     '[{"name":"superpowers","enabled":true,"version":"7.0.2-agy.x","source":"antigravity-plugins-partners"}]')
   mkvendor "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
   git -C "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$d/sp.sha"
-  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.9.8" v1.9.8
+  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.9.9" v1.9.9
   out=$(run_install "$d" --yes all </dev/null 2>&1); rc=$?
   want=$(cat <<WANT
 claude plugin marketplace add Abhi258054444/Ai-SDLC
@@ -1041,10 +1041,10 @@ claude plugin install ai-sdlc@ai-sdlc
 claude plugin install superpowers@ai-sdlc
 claude plugin disable superpowers@claude-plugins-official
 opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2
-opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8
+opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9
 agy plugin uninstall superpowers
 agy plugin install $d/home/.ai-sdlc/vendor/superpowers-7.0.2
-agy plugin install $d/home/.ai-sdlc/vendor/ai-sdlc-1.9.8
+agy plugin install $d/home/.ai-sdlc/vendor/ai-sdlc-1.9.9
 codex plugin marketplace add Abhi258054444/Ai-SDLC
 codex plugin add ai-sdlc@ai-sdlc
 codex plugin add superpowers@ai-sdlc
@@ -1062,16 +1062,16 @@ WANT
 check_install_all_in_place() {
   local d out rc
   d=$(mkinstallstubs install_idempotent \
-    '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.9.8","scope":"user","enabled":true}]' \
-    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"local"},{"name":"ai-sdlc","enabled":true,"version":"1.9.8","source":"local"}]' \
-    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8')" \
-    '{"installed":[{"pluginId":"superpowers@ai-sdlc","name":"superpowers","version":"7.0.2","installed":true,"enabled":true},{"pluginId":"ai-sdlc@ai-sdlc","name":"ai-sdlc","version":"1.9.8","installed":true,"enabled":true}]}')
+    '[{"id":"superpowers@ai-sdlc","version":"7.0.2","scope":"user","enabled":true},{"id":"superpowers@claude-plugins-official","version":"7.0.2","scope":"user","enabled":false},{"id":"ai-sdlc@ai-sdlc","version":"1.9.9","scope":"user","enabled":true}]' \
+    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"local"},{"name":"ai-sdlc","enabled":true,"version":"1.9.9","source":"local"}]' \
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9')" \
+    '{"installed":[{"pluginId":"superpowers@ai-sdlc","name":"superpowers","version":"7.0.2","installed":true,"enabled":true},{"pluginId":"ai-sdlc@ai-sdlc","name":"ai-sdlc","version":"1.9.9","installed":true,"enabled":true}]}')
   echo '[{"name":"ai-sdlc","source":"github","repo":"Abhi258054444/Ai-SDLC"}]' > "$d/claude-mkt.json"
   echo '{"marketplaces":[{"name":"ai-sdlc"}]}' > "$d/codex-mkt.json"
   echo '[{"name":"figma-bridge","enabled":true}]' > "$d/codex-mcp.json"
   mkvendor "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
   git -C "$d/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$d/sp.sha"
-  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.9.8" v1.9.8
+  mkvendor "$d/home/.ai-sdlc/vendor/ai-sdlc-1.9.9" v1.9.9
   mkdir -p "$d/home/.local/bin" && ln -sf "$REPO/scripts/ai-sdlc" "$d/home/.local/bin/ai-sdlc"
   out=$(run_install "$d" --yes all </dev/null 2>&1); rc=$?
   if [ "$rc" = 0 ] && ! grep -vE ' (list|marketplace list)( --marketplace ai-sdlc)?( --json)?$' "$d/calls.log" | grep -q . \
@@ -1097,7 +1097,7 @@ mutating_calls() { grep -vE ' (list|marketplace list)( --marketplace ai-sdlc)?( 
 vendor_ready() {
   mkvendor "$1/home/.ai-sdlc/vendor/superpowers-7.0.2" v7.0.2
   git -C "$1/home/.ai-sdlc/vendor/superpowers-7.0.2" rev-parse HEAD > "$1/sp.sha"
-  mkvendor "$1/home/.ai-sdlc/vendor/ai-sdlc-1.9.8" v1.9.8
+  mkvendor "$1/home/.ai-sdlc/vendor/ai-sdlc-1.9.9" v1.9.9
 }
 
 # Claude mutating commands run from $HOME, not from the project the user is in (else auto-detected scope
@@ -1120,7 +1120,7 @@ check_install_claude_cwd_home() {
 check_install_opencode_unpinned_obra() {
   local d out rc want
   d=$(mkinstallstubs install_opencode_unpinned_obra '[]' '[]' \
-    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v6.0.0\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8')")
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v6.0.0\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9')")
   out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
   want=$(printf '%s\n' 'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v6.0.0' \
     'opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2')
@@ -1128,23 +1128,23 @@ check_install_opencode_unpinned_obra() {
   else fail "rc=$rc"; echo "$out"; mutating_calls "$d"; fi
 }
 
-# OpenCode: removing #v7.0.20 / #v1.9.8-rc1 / #v7.0.2-rc1 must NOT skip adding the pinned #v7.0.2 / #v1.9.8
+# OpenCode: removing #v7.0.20 / #v1.9.9-rc1 / #v7.0.2-rc1 must NOT skip adding the pinned #v7.0.2 / #v1.9.9
 check_install_opencode_prefix_tag() {
   local d out rc want
   d=$(mkinstallstubs install_opencode_prefix_tag '[]' '[]' \
-    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.20\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8-rc1')")
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.20\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9-rc1')")
   out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
   want=$(printf '%s\n' \
-    'opencode plugin remove ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8-rc1' \
+    'opencode plugin remove ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9-rc1' \
     'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v7.0.20' \
     'opencode plugin add superpowers@git+https://github.com/obra/superpowers.git#v7.0.2' \
-    'opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8')
+    'opencode plugin add ai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9')
   if [ "$rc" != 0 ] || [ "$(mutating_calls "$d")" != "$want" ]; then
-    fail "#v7.0.20/#v1.9.8-rc1 rc=$rc"; echo "$out"; mutating_calls "$d"; return
+    fail "#v7.0.20/#v1.9.9-rc1 rc=$rc"; echo "$out"; mutating_calls "$d"; return
   fi
 
   d=$(mkinstallstubs install_opencode_prefix_tag_rc '[]' '[]' \
-    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2-rc1\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.8')")
+    "$(printf 'superpowers@git+https://github.com/obra/superpowers.git#v7.0.2-rc1\nai-sdlc@git+https://github.com/Abhi258054444/Ai-SDLC.git#v1.9.9')")
   out=$(run_install "$d" --yes opencode </dev/null 2>&1); rc=$?
   want=$(printf '%s\n' \
     'opencode plugin remove superpowers@git+https://github.com/obra/superpowers.git#v7.0.2-rc1' \
@@ -1206,7 +1206,7 @@ check_install_agy_local_other_version() {
 check_install_agy_local_source() {
   local d out rc
   d=$(mkinstallstubs install_agy_local_source_ok '[]' \
-    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.9.8","source":"antigravity","path":"/tmp/ai"}]')
+    '[{"name":"superpowers","enabled":true,"version":"7.0.2","source":"antigravity","path":"/tmp/sp"},{"name":"ai-sdlc","enabled":true,"version":"1.9.9","source":"antigravity","path":"/tmp/ai"}]')
   vendor_ready "$d"
   out=$(run_install "$d" --yes antigravity </dev/null 2>&1); rc=$?
   if [ "$rc" != 0 ] || ! grep -qxF 'skip agy install superpowers: already done' <<<"$out" \
@@ -1238,7 +1238,7 @@ check_install_claude_other_superpowers() {
 check_install_claude_sp_wrong_version() {
   local d out rc
   d=$(mkinstallstubs install_claude_sp_wrong_version \
-    '[{"id":"superpowers@ai-sdlc","version":"7.0.1","scope":"user","enabled":true},{"id":"ai-sdlc@ai-sdlc","version":"1.9.8","scope":"user","enabled":true}]')
+    '[{"id":"superpowers@ai-sdlc","version":"7.0.1","scope":"user","enabled":true},{"id":"ai-sdlc@ai-sdlc","version":"1.9.9","scope":"user","enabled":true}]')
   echo '[{"name":"ai-sdlc"}]' > "$d/claude-mkt.json"
   out=$(run_install "$d" --yes claude </dev/null 2>&1); rc=$?
   if [ "$rc" = 1 ] && grep -qF 'run: claude plugin marketplace update ai-sdlc && claude plugin update superpowers@ai-sdlc' <<<"$out" \
@@ -1254,7 +1254,7 @@ check_install_claude_ai_wrong_version() {
   echo '[{"name":"ai-sdlc"}]' > "$d/claude-mkt.json"
   out=$(run_install "$d" --yes claude </dev/null 2>&1); rc=$?
   if [ "$rc" = 1 ] && grep -qF 'run: claude plugin marketplace update ai-sdlc && claude plugin update ai-sdlc@ai-sdlc' <<<"$out" \
-      && grep -q '^FAIL claude: ai-sdlc@ai-sdlc 0.9.0 is installed, not 1.9.8;' <<<"$out" \
+      && grep -q '^FAIL claude: ai-sdlc@ai-sdlc 0.9.0 is installed, not 1.9.9;' <<<"$out" \
       && ! grep -q '^skip claude install ai-sdlc' <<<"$out"
   then pass; else fail "rc=$rc"; echo "$out"; fi
 }
@@ -1408,6 +1408,7 @@ check_workflow_engine() {
   [ -x "$cli" ] || { fail "missing executable $cli"; return; }
   node --check "$wf_js" || { fail "workflow.mjs syntax error"; return; }
   "$cli" help | grep -q 'dashboard' || { fail "ai-sdlc help missing dashboard"; ok=0; }
+  "$cli" help | grep -q 'attach' || { fail "ai-sdlc help missing attach"; ok=0; }
   "$cli" list --project "$REPO" | grep -q '"full-feature"' || { fail "ai-sdlc list missing full-feature"; ok=0; }
 
   dir=$(mkfixture workflow-engine)
@@ -1582,6 +1583,42 @@ check_dashboard() {
         const afterDec = await (await fetch(base + "/api/runs")).json();
         assert.strictEqual(afterDec.waitingCount, 0);
         assert.strictEqual(afterDec.runs[0].status, "running");
+        assert.strictEqual(typeof afterDec.runs[0].tmuxAlive, "boolean");
+
+        // Dashboard serves ?run= query param cleanly.
+        const runPage = await fetch(base + "/?run=dash-run");
+        assert.strictEqual(runPage.status, 200);
+        const runPageHtml = await runPage.text();
+        assert.ok(runPageHtml.includes("attachTmuxSession"));
+
+        // If tmux is available, verify attach + deduplication + safe close (keeps tmux alive).
+        let hasTmuxLocal = false;
+        try { execSync("tmux -V", { stdio: "ignore" }); hasTmuxLocal = true; } catch {}
+        if (hasTmuxLocal) {
+          const tmpSess = "ai-sdlc-dash-test-" + process.pid;
+          try {
+            execSync(`tmux new-session -d -s "${tmpSess}" "sleep 30"`);
+            const a1 = await fetch(base + "/api/terminals", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ tool: "codex", run: "dash-run", tmuxSession: tmpSess }),
+            });
+            assert.strictEqual(a1.status, 200);
+            const t1 = await a1.json();
+            assert.strictEqual(t1.tmuxSession, tmpSess);
+            const a2 = await fetch(base + "/api/terminals", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ tool: "codex", run: "dash-run", tmuxSession: tmpSess }),
+            });
+            const t2 = await a2.json();
+            assert.strictEqual(t2.id, t1.id, "duplicate tmux attach should reuse existing PTY");
+            await fetch(base + "/api/terminals?id=" + encodeURIComponent(t1.id), { method: "DELETE" });
+            execSync(`tmux has-session -t "${tmpSess}"`);
+          } finally {
+            try { execSync(`tmux kill-session -t "${tmpSess}"`, { stdio: "ignore" }); } catch {}
+          }
+        }
 
         // Interactive PTY terminal spawn + real WebSocket echo + sendToTerminal + delete.
         const termCreate = await fetch(base + "/api/terminals", {
@@ -1724,6 +1761,114 @@ JSON
   (cd "$dir" && bash "$REPO/scripts/doctor.sh" --project-only) | grep -q 'PASS config_present' || { fail "doctor missing PASS config_present"; ok=0; }
 
   node "$wf_js" cleanup --run cfg-run --project "$dir" >/dev/null 2>&1 || true
+  [ "$ok" = 1 ] && pass
+}
+
+check_phase_boundary() {
+  local dir ok=1 wf_js="$REPO/scripts/workflow.mjs"
+  dir=$(mkfixture phase-boundary-test)
+  mkdir -p "$dir/.ai-sdlc/workflows"
+  cat >"$dir/.ai-sdlc/workflows/boundary.json" <<'JSON'
+{
+  "name": "boundary",
+  "description": "Test compact phase boundary metadata",
+  "steps": [
+    { "id": "plan", "title": "Plan", "instructions": "Plan it." },
+    {
+      "id": "compact-after-plan",
+      "type": "compact",
+      "title": "Compact after plan",
+      "dependsOn": ["plan"],
+      "requireFiles": [".ai-sdlc/runs/{run}/handoff-after-plan.md"],
+      "instructions": "Save handoff and stop."
+    },
+    { "id": "build", "title": "Build", "dependsOn": ["compact-after-plan"], "instructions": "Build it." },
+    {
+      "id": "compact-final",
+      "type": "compact",
+      "title": "Final compact",
+      "dependsOn": ["build"],
+      "requireFiles": [".ai-sdlc/runs/{run}/handoff-final.md"],
+      "instructions": "Final handoff."
+    }
+  ]
+}
+JSON
+
+  AI_SDLC_NO_DASHBOARD=1 node "$wf_js" init "$dir/.ai-sdlc/workflows/boundary.json" --name pb-run --project "$dir" >/dev/null || { fail "init failed"; return; }
+  node "$wf_js" next --run pb-run --project "$dir" >/dev/null || { fail "next plan failed"; return; }
+  local plan_out
+  plan_out=$(node "$wf_js" done plan --run pb-run --project "$dir" --summary "planned") || { fail "done plan failed"; return; }
+  if grep -q '"phaseBoundary"' <<<"$plan_out"; then
+    fail "normal step should not emit phaseBoundary: $plan_out"; ok=0
+  fi
+
+  node "$wf_js" next --run pb-run --project "$dir" >/dev/null || { fail "next compact failed"; return; }
+  mkdir -p "$dir/.ai-sdlc/runs/pb-run"
+  echo "# handoff" >"$dir/.ai-sdlc/runs/pb-run/handoff-after-plan.md"
+  local c1_out
+  c1_out=$(node "$wf_js" done compact-after-plan --run pb-run --project "$dir" --summary "handoff saved") || { fail "done compact-after-plan failed"; return; }
+  node -e '
+    const d = JSON.parse(process.argv[1]);
+    if (d.phaseBoundary !== true) throw new Error("expected phaseBoundary:true");
+    if (d.handoffFile !== ".ai-sdlc/runs/pb-run/handoff-after-plan.md") throw new Error("bad handoffFile: " + d.handoffFile);
+    if (d.nextStepId !== "build") throw new Error("bad nextStepId: " + d.nextStepId);
+    if (typeof d.resumePrompt !== "string" || !d.resumePrompt.includes("build") || !d.resumePrompt.includes("handoff-after-plan.md")) {
+      throw new Error("bad resumePrompt: " + d.resumePrompt);
+    }
+  ' "$c1_out" || { fail "compact-after-plan metadata invalid: $c1_out"; ok=0; }
+
+  node "$wf_js" next --run pb-run --project "$dir" >/dev/null || { fail "next build failed"; return; }
+  node "$wf_js" done build --run pb-run --project "$dir" --summary "built" >/dev/null || { fail "done build failed"; return; }
+  node "$wf_js" next --run pb-run --project "$dir" >/dev/null || { fail "next compact-final failed"; return; }
+  echo "# final" >"$dir/.ai-sdlc/runs/pb-run/handoff-final.md"
+  local c2_out
+  c2_out=$(node "$wf_js" done compact-final --run pb-run --project "$dir" --summary "done") || { fail "done compact-final failed"; return; }
+  node -e '
+    const d = JSON.parse(process.argv[1]);
+    if (d.phaseBoundary !== true) throw new Error("expected phaseBoundary:true on final compact");
+    if (d.nextStepId !== null) throw new Error("expected nextStepId:null, got " + d.nextStepId);
+    if (d.resumePrompt !== null) throw new Error("expected resumePrompt:null, got " + d.resumePrompt);
+  ' "$c2_out" || { fail "compact-final metadata invalid: $c2_out"; ok=0; }
+
+  [ "$ok" = 1 ] && pass
+}
+
+check_token_stats() {
+  local ok=1 dash_js="$REPO/scripts/dashboard.mjs"
+  node -e '
+    const fs = require("fs");
+    const src = fs.readFileSync(process.argv[1], "utf8");
+    const m = src.match(/function readSessionTokenStats\([\s\S]*?\n\}/);
+    if (!m) throw new Error("readSessionTokenStats not found in dashboard.mjs");
+    const fn = new Function(m[0] + "; return readSessionTokenStats;")();
+
+    const codexRaw = [
+      "not json",
+      JSON.stringify({ type: "response_item", payload: { type: "function_call", name: "wait_agent" } }),
+      JSON.stringify({ type: "response_item", payload: { type: "function_call", name: "wait_agent" } }),
+      JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 1000, cached_input_tokens: 800, output_tokens: 50, total_tokens: 1050 } } } }),
+      JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 2500, cached_input_tokens: 2100, output_tokens: 120, total_tokens: 2620 } } } }),
+    ].join("\n");
+    const cs = fn(codexRaw, "codex");
+    if (!cs || cs.total !== 2620 || cs.cached !== 2100 || cs.uncached !== 400 || cs.output !== 120 || cs.polls !== 2) {
+      throw new Error("bad codex stats: " + JSON.stringify(cs));
+    }
+
+    const claudeRaw = [
+      JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 100, cache_read_input_tokens: 400, output_tokens: 30 } } }),
+      JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 50, cache_read_input_tokens: 200, output_tokens: 20 } } }),
+    ].join("\n");
+    const ls = fn(claudeRaw, "claude");
+    if (!ls || ls.uncached !== 150 || ls.cached !== 600 || ls.output !== 50 || ls.total !== 800 || ls.polls !== 0) {
+      throw new Error("bad claude stats: " + JSON.stringify(ls));
+    }
+
+    if (fn("", "codex") !== null) throw new Error("empty codex should be null");
+    if (fn("{broken", "claude") !== null) throw new Error("malformed claude should be null");
+  ' "$dash_js" || { fail "readSessionTokenStats checks failed"; ok=0; }
+
+  grep -q 'tokenStats' "$dash_js" || { fail "dashboard.mjs does not attach/render tokenStats"; ok=0; }
   [ "$ok" = 1 ] && pass
 }
 

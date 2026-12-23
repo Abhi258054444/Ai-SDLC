@@ -42,13 +42,13 @@
         "Base branch, feature branch, and any pre-existing dirty file paths",
         "Figma frame map and token/geometry contract for touched screens"
       ],
-      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-plan.md (inside worktreePath when active), mark this step done, and then ACTUALLY compact the conversation or start a fresh phase session reading only handoff-after-plan.md (do NOT continue implementation inside a 100K+ planning context window)."
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-plan.md (inside worktreePath when active), run `ai-sdlc done compact-after-plan --run {run} --summary \"...\"` (which returns phaseBoundary:true and resumePrompt), print the single-line resumePrompt, and STOP this session/turn immediately. Do NOT call spawn_agent, do NOT poll, and do NOT continue implementation in the current context window. Start the next phase in a fresh session (works identically in Codex, Claude Code, OpenCode, and Antigravity)."
     },
     {
       "id": "implement",
       "title": "Build all tasks (subagent-driven)",
       "dependsOn": ["compact-after-plan"],
-      "instructions": "Run superpowers:subagent-driven-development with role-scoped rule checklists/paths in every brief (rule 7 — never dump full 53 KB docs into every agent). Spawn every child isolated (fork_turns: \"none\" in Codex) and wait with long timeouts/completion notifications (300000-600000 ms, never short polling loops). Open each final Figma/app screenshot pair yourself ONCE after the UI subagent finishes (rule 6 — never call view_image in loops mid-build). Keep the controller out of inline gradle/adb debugging while a subagent is running it. Do not ask mid-run questions (rule 1)."
+      "instructions": "Run superpowers:subagent-driven-development with role-scoped CP-nn rule checklists in every brief (rule 7 — never dump full 53 KB docs into every agent) and require Round 1 reviewers to list ALL failing CP-nn findings in one consolidated pass (never cap or skip re-reviews when a real FAIL remains). Spawn every child isolated (fork_turns: \"none\" in Codex) and wait with long timeouts/completion notifications (300000-600000 ms, never 45-60s polling loops). Save raw Figma JSON and long logs to disk and emit filtered <2 KB extracts to stdout. Use uiautomator XML/bounds checks for launch/tap debugging; reserve view_image for final [Figma | App] composite pairs once after the UI subagent finishes (plus one re-check only after a visual fix, rule 6). Keep the controller out of inline gradle/adb debugging while a subagent is running it. Do not ask mid-run questions (rule 1)."
     },
     {
       "id": "compact-after-implement",
@@ -61,7 +61,7 @@
         "Summary of implemented tasks and touched files",
         "Visual-check outcomes and any parked blockers"
       ],
-      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-implement.md (inside worktreePath when active), mark this step done, and ACTUALLY compact the conversation or start a fresh phase session before running the final review."
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-implement.md (inside worktreePath when active), run `ai-sdlc done compact-after-implement --run {run} --summary \"...\"` (returns phaseBoundary:true and resumePrompt), print the single-line resumePrompt, and STOP this session/turn immediately. Do NOT call spawn_agent or continue into final review in the current context window."
     },
     {
       "id": "final-review",
@@ -80,7 +80,7 @@
         "Feature branch and test cases path (.ai-sdlc/qa/{feature}/test-cases.md)",
         "Device/account setup notes and parked blockers"
       ],
-      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-review.md (inside worktreePath when active), mark this step done, and ACTUALLY compact the conversation or start a fresh phase session before starting the emulator QA loop."
+      "instructions": "Write a concise handoff summary keeping all items listed in `keep` to .ai-sdlc/runs/{run}/handoff-after-review.md (inside worktreePath when active), run `ai-sdlc done compact-after-review --run {run} --summary \"...\"` (returns phaseBoundary:true and resumePrompt), print the single-line resumePrompt, and STOP this session/turn immediately. Do NOT call spawn_agent or continue into qa-loop in the current context window."
     },
     {
       "id": "qa-loop",
