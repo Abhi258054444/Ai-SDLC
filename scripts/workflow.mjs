@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { execSync, spawn } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -459,6 +459,33 @@ async function cmdInit(positionals, flags) {
     }
   }
 
+  let requestFile = null;
+  const promptText = typeof flags.prompt === 'string' && flags.prompt.trim() ? flags.prompt.trim() : null;
+  const promptFileFlag = typeof flags['prompt-file'] === 'string' && flags['prompt-file'].trim() ? flags['prompt-file'].trim() : null;
+  if (promptText || promptFileFlag) {
+    let content = promptText || '';
+    if (promptFileFlag) {
+      const resolvedPromptPath = path.resolve(projectDir, promptFileFlag);
+      if (!fs.existsSync(resolvedPromptPath)) {
+        fail(`Prompt file not found: ${resolvedPromptPath}`);
+      }
+      content = fs.readFileSync(resolvedPromptPath, 'utf8').trim();
+    }
+    if (content) {
+      const targetRoot = worktreePath || projectDir;
+      const reqRel = path.posix.join('.ai-sdlc', 'runs', runName, 'request.md');
+      const reqAbs = path.join(targetRoot, reqRel);
+      fs.mkdirSync(path.dirname(reqAbs), { recursive: true });
+      fs.writeFileSync(reqAbs, content + '\n', 'utf8');
+      requestFile = reqRel;
+    }
+  }
+
+  const cliTool = typeof flags.cli === 'string' && flags.cli.trim() ? flags.cli.trim().toLowerCase() : null;
+  if (cliTool && !['codex', 'claude', 'opencode'].includes(cliTool)) {
+    fail(`Unsupported --cli "${cliTool}". Use codex, claude, or opencode.`);
+  }
+
   appendEvent(projectDir, runName, {
     type: 'run.started',
     run: runName,
@@ -468,9 +495,16 @@ async function cmdInit(positionals, flags) {
     worktreePath,
     branch,
     baseBranch,
+    ...(requestFile ? { requestFile } : {}),
   });
 
   const dashboardUrl = await maybeStartDashboard(projectDir, config, flags);
+  const targetDir = worktreePath || projectDir;
+  const reqHint = requestFile
+    ? ` Read requirements from ${requestFile}.`
+    : '';
+  const skillPrefix = cliTool === 'claude' ? '/ai-sdlc:sdlc-lifecycle' : 'sdlc-lifecycle';
+  const kickoffPrompt = `${skillPrefix} Continue started run --run ${runName} (worktree already created; do NOT call ai-sdlc start again).${reqHint}`;
 
   printJson({
     ok: true,
@@ -478,10 +512,23 @@ async function cmdInit(positionals, flags) {
     workflow: check.workflow.name,
     eventsFile: file,
     ...(worktreePath ? { worktreePath, branch, baseBranch } : {}),
+    ...(requestFile ? { requestFile } : {}),
     ...(dashboardUrl ? { dashboardUrl } : {}),
+    ...(cliTool ? { cli: cliTool, kickoffPrompt } : {}),
     totalSteps: check.workflow.steps.length,
     nextCmd: `ai-sdlc next --run ${runName}`,
   });
+
+  if (cliTool) {
+    const args = cliTool === 'opencode' ? ['--prompt', kickoffPrompt] : [kickoffPrompt];
+    const res = spawnSync(cliTool, args, { cwd: targetDir, stdio: 'inherit' });
+    if (res.error) {
+      fail(`Failed to launch "${cliTool}": ${res.error.message}`);
+    }
+    if (typeof res.status === 'number' && res.status !== 0) {
+      process.exit(res.status);
+    }
+  }
 }
 
 function pickNextStep(workflow, state) {
